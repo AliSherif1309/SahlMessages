@@ -177,4 +177,9 @@
     <string name="copy_iban">Copy IBAN</string>
     <string name="copy_ref">Copy Ref %1$s</string>
     <string name="rules">Rules</string>
+    <string name="warn_scam_detail">⛔ High scam risk: %1$s</string>
+    <string name="inspect_link_domain">Inspect %1$s</string>
+    <string name="unknown_link_title">Link from unknown sender</string>
+    <string name="unknown_link_body">Domain: %1$s\n\nFull URL:\n%2$s\n\nMake sure you trust this sender before opening.</string>
+    <string name="open_anyway">Open anyway</string>
 </resources>

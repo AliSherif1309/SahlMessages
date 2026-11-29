@@ -177,4 +177,9 @@
     <string name="copy_iban">نسخ الآيبان</string>
     <string name="copy_ref">نسخ المرجع %1$s</string>
     <string name="rules">القواعد</string>
+    <string name="warn_scam_detail">⛔ اشتباه احتيال مرتفع: %1$s</string>
+    <string name="inspect_link_domain">فحص %1$s</string>
+    <string name="unknown_link_title">رابط من مرسل غير محفوظ</string>
+    <string name="unknown_link_body">النطاق: %1$s\n\nالرابط الكامل:\n%2$s\n\nتأكد من ثقتك بالمرسل قبل الفتح.</string>
+    <string name="open_anyway">فتح على أي حال</string>
 </resources>
