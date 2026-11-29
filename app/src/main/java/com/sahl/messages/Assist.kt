@@ -113,6 +113,10 @@ object Assist {
     fun warning(c: Context, address: String, body: String, known: Boolean): String? {
         if (known || address.isBlank()) return null
         val w = Sahl.wrap(c)
+        val scam = ScamDetector.evaluate(c, address, body, known)
+        if (scam.highRisk) {
+            return w.getString(R.string.warn_scam_detail, scam.reasons.take(2).joinToString(" · "))
+        }
         try {
             c.contentResolver.query(Uri.parse("content://com.sahl.tools.union/guard/check/" + Uri.encode(address)), null, null, null, null)?.use {
                 if (it.moveToFirst() && it.getInt(0) != 0) return w.getString(R.string.warn_guard, it.getString(2) ?: "")

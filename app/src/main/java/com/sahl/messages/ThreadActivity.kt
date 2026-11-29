@@ -53,6 +53,7 @@ class ThreadActivity : SahlActivity() {
     private var matchIndex = -1
     private var highlightMsgId = -1L
     private var highlightActive = false
+    private var isSavedContact = false
     private val clearHighlight = Runnable { highlightActive = false; list.invalidateViews() }
 
     private val observer = object : ContentObserver(main) {
@@ -69,6 +70,7 @@ class ThreadActivity : SahlActivity() {
         val info = if (group) null else Names.info(this, address)
         val name = if (group) Sms.groupName(this, members) else info?.name
         val saved = group || (info?.saved == true)
+        isSavedContact = saved
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(col(R.color.bg)) }
         root.addView(header(name ?: address, true, listOf(
             R.drawable.ic_search to { toggleSearch() },
@@ -613,7 +615,9 @@ class ThreadActivity : SahlActivity() {
         }
         val fg = if (mine) 0xFFFFFFFF.toInt() else col(R.color.text)
         if (m.text.isNotBlank()) bubble.addView(text(highlightText(m.text), 16f, fg).apply {
-            autoLinkMask = Linkify.WEB_URLS or Linkify.PHONE_NUMBERS; setPadding(px(8), px(4), px(8), 0) })
+            autoLinkMask = if (!mine && !isSavedContact) Linkify.PHONE_NUMBERS else (Linkify.WEB_URLS or Linkify.PHONE_NUMBERS)
+            setPadding(px(8), px(4), px(8), 0)
+        })
         val status = when (m.box) { Telephony.Mms.MESSAGE_BOX_FAILED -> getString(R.string.failed_tap); Telephony.Mms.MESSAGE_BOX_OUTBOX -> getString(R.string.sending); else -> "" }
         bubble.addView(text(listOfNotNull(time(m.date), simLabel(m.subId), status.ifEmpty { null }).joinToString(" · "), 11f,
             if (mine) 0xCCFFFFFF.toInt() else col(R.color.sub)).apply { gravity = Gravity.END; setPadding(px(8), px(3), px(8), px(2)) },
@@ -655,7 +659,7 @@ class ThreadActivity : SahlActivity() {
             }
             val fg = if (mine || m.failed) 0xFFFFFFFF.toInt() else col(R.color.text)
             bubble.addView(text(highlightText(m.body), 16f, fg).apply {
-                autoLinkMask = Linkify.WEB_URLS or Linkify.PHONE_NUMBERS or Linkify.EMAIL_ADDRESSES
+                autoLinkMask = if (!mine && !isSavedContact) Linkify.PHONE_NUMBERS else (Linkify.WEB_URLS or Linkify.PHONE_NUMBERS or Linkify.EMAIL_ADDRESSES)
                 setLinkTextColor(if (mine) 0xFFFFFFFF.toInt() else col(R.color.emerald))
                 setTextIsSelectable(false)
             })
@@ -703,10 +707,41 @@ class ThreadActivity : SahlActivity() {
                 Assist.referenceNumber(m.body)?.let { ref ->
                     chip(R.drawable.ic_copy, getString(R.string.copy_ref, ref)) { copy(ref) }
                 }
+                if (!isSavedContact) {
+                    for (rawUrl in ScamDetector.extractUrls(m.body)) {
+                        val domain = ScamDetector.extractDomain(rawUrl)
+                        acts.addView(LinearLayout(this@ThreadActivity).apply {
+                            gravity = Gravity.CENTER_VERTICAL
+                            background = round(0xFFFFF3E0.toInt(), 14f, 0xFFD97706.toInt())
+                            setPadding(px(10), px(6), px(12), px(6))
+                            addView(text("⚠ " + getString(R.string.inspect_link_domain, domain), 13f, 0xFFB45309.toInt(), true))
+                            setOnClickListener { inspectExternalUrl(rawUrl, domain) }
+                        }.press(14f), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) })
+                    }
+                }
                 if (acts.childCount > 0) outer.addView(HorizontalScrollView(this@ThreadActivity).apply {
                     isHorizontalScrollBarEnabled = false; addView(acts) }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(4) })
             }
             return outer
+        }
+    }
+
+    private fun inspectExternalUrl(rawUrl: String, domain: String) {
+        val guardIntent = Intent("com.sahl.tools.ACTION_INSPECT_URL")
+            .setPackage("com.sahl.tools")
+            .putExtra("url", rawUrl)
+            .putExtra("sender", address)
+        try {
+            startActivity(guardIntent)
+        } catch (_: Exception) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.unknown_link_title)
+                .setMessage(getString(R.string.unknown_link_body, domain, rawUrl))
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.open_anyway) { _, _ ->
+                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl))) } catch (_: Exception) {}
+                }
+                .show()
         }
     }
 }
