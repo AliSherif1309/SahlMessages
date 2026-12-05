@@ -49,6 +49,9 @@ object Sahl {
     const val PHONE_UNION = "content://com.sahl.phone.union"
     const val ADHAN_UNION = "content://com.sahl.adhan.union"
 
+    /** Shared bounded background executor for lightweight I/O tasks. */
+    val io: java.util.concurrent.ExecutorService = Executors.newFixedThreadPool(4)
+
     fun prefs(c: Context) = c.getSharedPreferences("sahl", Context.MODE_PRIVATE)
 
     /** Applies the user's language and theme choice to a context. */
@@ -294,19 +297,42 @@ abstract class SahlActivity : Activity() {
         }
     }
 
-    /** Colour the status/navigation bars and pick dark or light icons. */
-    @Suppress("DEPRECATION")
+    private val uiHandler = Handler(Looper.getMainLooper())
+
+    /** Posts [block] on the main thread only while this Activity is alive. */
+    fun postUi(block: () -> Unit) {
+        uiHandler.post { if (!isFinishing && !isDestroyed) block() }
+    }
+
+    /** Runs [work] on the shared background pool and delivers the result to [onUi] if this Activity is still alive. */
+    fun <T> runBg(work: () -> T, onUi: ((T) -> Unit)? = null) {
+        Sahl.io.execute {
+            val result = work()
+            if (onUi != null) postUi { onUi(result) }
+        }
+    }
+
+    /** Colour the status/navigation bars and pick dark or light icons (edge-to-edge safe on API 35+). */
     fun systemBars(color: Int, lightIcons: Boolean) {
-        window.statusBarColor = color
-        window.navigationBarColor = color
-        val decor = window.decorView   // makes sure the window's decor exists before touching its insets
+        val decor = window.decorView   // ensures the window's decor exists before touching insets
+        decor.setBackgroundColor(color)
+        if (Build.VERSION.SDK_INT < 35) {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = color
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = color
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             val f = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            try { decor.windowInsetsController?.setSystemBarsAppearance(if (lightIcons) f else 0, f) } catch (e: Exception) { }
+            val controller = window.insetsController ?: decor.windowInsetsController
+            try { controller?.setSystemBarsAppearance(if (lightIcons) f else 0, f) } catch (_: Exception) { }
         } else {
-            var v = window.decorView.systemUiVisibility
-            v = if (lightIcons) v or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else v and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
-            window.decorView.systemUiVisibility = v
+            @Suppress("DEPRECATION")
+            val flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            @Suppress("DEPRECATION")
+            val v = decor.systemUiVisibility
+            @Suppress("DEPRECATION")
+            decor.systemUiVisibility = if (lightIcons) v or flags else v and flags.inv()
         }
     }
 
@@ -523,13 +549,42 @@ abstract class SahlActivity : Activity() {
             box.addView(scroll, LinearLayout.LayoutParams(-1, -2))
         }
         d.setContentView(box)
-        d.window?.apply {
-            setBackgroundDrawableResource(android.R.color.transparent)
-            setGravity(Gravity.BOTTOM)
-            setLayout(-1, -2)
-            attributes.y = px(16)
-        }
+        applySheetInsets(box)
+        d.window?.let { configureSheetWindow(it) }
         d.show()
+        box.requestApplyInsets()
+    }
+
+    private fun configureSheetWindow(w: android.view.Window) {
+        w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
+        w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        w.setGravity(Gravity.BOTTOM)
+        w.attributes = w.attributes.apply { windowAnimations = android.R.style.Animation_InputMethod }
+        if (Build.VERSION.SDK_INT in 30..34) {
+            @Suppress("DEPRECATION")
+            w.setDecorFitsSystemWindows(false)
+        }
+    }
+
+    /** Applies dynamic bottom/side WindowInsets (systemBars + IME) padding to bottom sheets. */
+    protected fun applySheetInsets(box: View) {
+        val l = box.paddingLeft
+        val t = box.paddingTop
+        val r = box.paddingRight
+        val b = box.paddingBottom
+        box.setOnApplyWindowInsetsListener { v, insets ->
+            val (il, ir, ib) = if (Build.VERSION.SDK_INT >= 30) {
+                val ins = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime()
+                )
+                intArrayOf(ins.left, ins.right, ins.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                intArrayOf(insets.systemWindowInsetLeft, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            }
+            v.setPadding(l + il, t, r + ir, b + ib)
+            insets
+        }
     }
 
     /** Pill search box with a magnifier icon. */
@@ -564,6 +619,177 @@ abstract class SahlActivity : Activity() {
     /** Floating round action button. */
     fun fab(res: Int, go: () -> Unit) = iconButton(res, col(R.color.emerald), 0xFFFFFFFF.toInt(), 58, 26, go).apply { elevation = 6f * dp }
 
+    /** Styled Material 3 pill button using GradientDrawable + RippleDrawable. */
+    fun pillButton(
+        label: CharSequence,
+        style: PillStyle = PillStyle.PRIMARY,
+        compact: Boolean = false,
+        danger: Boolean = false,
+        onClick: () -> Unit
+    ): TextView {
+        val radius = if (compact) 16f else 20f
+        val fill = when {
+            danger && style == PillStyle.PRIMARY -> col(R.color.danger)
+            danger && style == PillStyle.TONAL -> col(R.color.danger_bg)
+            style == PillStyle.PRIMARY -> col(R.color.emerald)
+            style == PillStyle.TONAL -> col(R.color.tonal)
+            else -> 0
+        }
+        val stroke = when {
+            style == PillStyle.OUTLINED -> if (danger) col(R.color.danger) else col(R.color.line)
+            else -> 0
+        }
+        val fg = when {
+            danger && style == PillStyle.PRIMARY -> 0xFFFFFFFF.toInt()
+            danger -> col(R.color.danger_fg)
+            style == PillStyle.PRIMARY -> 0xFFFFFFFF.toInt()
+            style == PillStyle.TONAL -> col(R.color.emerald)
+            else -> col(R.color.text)
+        }
+        val rippleColor = if (style == PillStyle.PRIMARY) 0x33FFFFFF else col(R.color.ripple)
+        val shape = round(fill, radius, stroke)
+        val mask = round(0xFF000000.toInt(), radius)
+        return text(label, if (compact) 13f else 14f, fg, true).apply {
+            gravity = Gravity.CENTER
+            background = RippleDrawable(ColorStateList.valueOf(rippleColor), shape, mask)
+            val hp = if (compact) px(14) else px(18)
+            val vp = if (compact) px(8) else px(11)
+            setPadding(hp, vp, hp, vp)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+    }
+
+    /** Styled emerald & gold toggle row (replaces stock Android Switch). */
+    fun toggleRow(
+        title: CharSequence,
+        checked: Boolean,
+        subtitle: CharSequence? = null,
+        onToggle: (Boolean) -> Unit
+    ): LinearLayout {
+        var state = checked
+        val trackW = px(48)
+        val trackH = px(28)
+        val thumbSize = px(20)
+        val pad = px(4)
+        val travel = (trackW - thumbSize - pad * 2).toFloat() * if (rtl) -1f else 1f
+
+        val trackBg = GradientDrawable().apply { cornerRadius = 14f * dp }
+        val thumbBg = GradientDrawable().apply { shape = GradientDrawable.OVAL }
+        val thumb = View(this).apply { background = thumbBg }
+        val track = FrameLayout(this).apply {
+            background = trackBg
+            addView(thumb, FrameLayout.LayoutParams(thumbSize, thumbSize, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+                marginStart = pad
+            })
+        }
+
+        fun sync(animate: Boolean) {
+            trackBg.setColor(col(if (state) R.color.emerald else R.color.tonal))
+            trackBg.setStroke(px(1), col(if (state) R.color.gold else R.color.line))
+            thumbBg.setColor(if (state) 0xFFFFFFFF.toInt() else col(R.color.sub))
+            val targetX = if (state) travel else 0f
+            if (animate) thumb.animate().translationX(targetX).setDuration(140).start()
+            else thumb.translationX = targetX
+        }
+        sync(false)
+
+        val labels = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(text(title, 15f, col(R.color.text)))
+            if (!subtitle.isNullOrBlank()) {
+                addView(text(subtitle, 12.5f, col(R.color.sub)).apply { setPadding(0, px(2), 0, 0) })
+            }
+        }
+
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(4), px(11), px(4), px(11))
+            addView(labels, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = px(12) })
+            addView(track, LinearLayout.LayoutParams(trackW, trackH))
+            setOnClickListener {
+                state = !state
+                sync(true)
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                onToggle(state)
+            }
+        }.press(14f)
+    }
+
+    /** Tappable setting row with a tonal value pill badge (for opening choiceSheet). */
+    fun pickerRow(title: CharSequence, valueText: CharSequence, onClick: () -> Unit): Pair<LinearLayout, TextView> {
+        val valueBadge = text(valueText, 13f, col(R.color.emerald), true).apply {
+            background = round(col(R.color.tonal), 14f, col(R.color.line))
+            setPadding(px(12), px(6), px(12), px(6))
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(4), px(11), px(4), px(11))
+            addView(text(title, 15f, col(R.color.text)), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = px(12) })
+            addView(valueBadge)
+            setOnClickListener { onClick() }
+        }.press(14f)
+        return row to valueBadge
+    }
+
+    /** Styled bottom-sheet single-choice picker (replaces stock RadioGroup/RadioButton). */
+    fun <T> choiceSheet(
+        title: CharSequence,
+        options: List<Pair<T, String>>,
+        selected: T,
+        onPick: (T) -> Unit
+    ) {
+        val d = android.app.Dialog(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(col(R.color.card))
+                val r = 26f * dp
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+            setPadding(px(14), px(10), px(14), px(20))
+        }
+        box.addView(View(this).apply { background = round(col(R.color.line), 3f) },
+            LinearLayout.LayoutParams(px(36), px(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = px(10) })
+        box.addView(text(title, 17f, col(R.color.emerald), true).apply {
+            setPadding(px(8), px(4), px(8), px(12))
+        })
+        for ((value, label) in options) {
+            val isSel = value == selected
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(px(14), px(13), px(14), px(13))
+                if (isSel) background = round(col(R.color.tonal), 16f, col(R.color.gold))
+                setOnClickListener { d.dismiss(); onPick(value) }
+            }.press(16f)
+            row.addView(
+                text(label, 15.5f, col(if (isSel) R.color.emerald else R.color.text), isSel),
+                LinearLayout.LayoutParams(0, -2, 1f)
+            )
+            if (isSel) {
+                row.addView(icon(R.drawable.ic_check, col(R.color.emerald), 20))
+            } else {
+                row.addView(View(this).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setStroke(px(1), col(R.color.line))
+                    }
+                }, LinearLayout.LayoutParams(px(18), px(18)))
+            }
+            box.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(6) })
+        }
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        d.setContentView(box)
+        applySheetInsets(box)
+        d.window?.let { configureSheetWindow(it) }
+        d.show()
+        box.requestApplyInsets()
+    }
+
     /** Bottom sheet with icon actions. Items: (icon, label, action). */
     fun sheet(title: String?, items: List<Triple<Int, String, () -> Unit>>) {
         val d = android.app.Dialog(this)
@@ -573,7 +799,7 @@ abstract class SahlActivity : Activity() {
                 setColor(col(R.color.card)); val r = 26f * dp
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
-            setPadding(px(8), px(10), px(8), px(24))
+            setPadding(px(8), px(10), px(8), px(20))
         }
         box.addView(View(this).apply { background = round(col(R.color.line), 3f) },
             LinearLayout.LayoutParams(px(36), px(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = px(10) })
@@ -591,16 +817,111 @@ abstract class SahlActivity : Activity() {
         }
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         d.setContentView(box)
-        d.window?.let { w ->
-            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
-            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            w.setGravity(Gravity.BOTTOM)
-            w.attributes = w.attributes.apply { windowAnimations = android.R.style.Animation_InputMethod }
-        }
+        applySheetInsets(box)
+        d.window?.let { configureSheetWindow(it) }
         d.show()
+        box.requestApplyInsets()
     }
 
     fun toast(id: Int) = android.widget.Toast.makeText(this, id, android.widget.Toast.LENGTH_SHORT).show()
+}
+
+enum class PillStyle { PRIMARY, TONAL, OUTLINED }
+
+/** Styled Sahl alert dialog matching the emerald-and-gold Material 3 aesthetic. */
+fun Activity.sahlAlertDialog(
+    title: CharSequence? = null,
+    message: CharSequence? = null,
+    positiveText: CharSequence? = null,
+    negativeText: CharSequence? = null,
+    dangerPositive: Boolean = false,
+    onPositive: (() -> Unit)? = null,
+    onNegative: (() -> Unit)? = null,
+    onDismiss: (() -> Unit)? = null
+): android.app.Dialog {
+    val d = android.app.Dialog(this)
+    d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+    val density = resources.displayMetrics.density
+    fun px(v: Int) = (v * density).toInt()
+    val tf = try { resources.getFont(R.font.thmanyah) } catch (_: Exception) { null }
+    fun mkText(s: CharSequence, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+        text = s; textSize = size; setTextColor(color)
+        typeface = Typeface.create(tf, if (bold) Typeface.BOLD else Typeface.NORMAL)
+    }
+    fun mkPill(label: CharSequence, fill: Int, stroke: Int, fg: Int, ripple: Int, click: () -> Unit): TextView {
+        val shape = GradientDrawable().apply {
+            setColor(fill); cornerRadius = 20f * density
+            if (stroke != 0) setStroke(px(1), stroke)
+        }
+        val mask = GradientDrawable().apply { setColor(0xFF000000.toInt()); cornerRadius = 20f * density }
+        return mkText(label, 14f, fg, true).apply {
+            gravity = Gravity.CENTER
+            background = RippleDrawable(ColorStateList.valueOf(ripple), shape, mask)
+            setPadding(px(18), px(10), px(18), px(10))
+            isClickable = true; isFocusable = true
+            setOnClickListener { click() }
+        }
+    }
+
+    val card = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = GradientDrawable().apply {
+            setColor(getColor(R.color.card))
+            cornerRadius = 24f * density
+            setStroke(px(1), getColor(R.color.line))
+        }
+        setPadding(px(22), px(20), px(22), px(18))
+    }
+    if (!title.isNullOrBlank()) {
+        card.addView(mkText(title, 18f, getColor(R.color.text), true).apply {
+            setPadding(0, 0, 0, px(8))
+        })
+    }
+    if (!message.isNullOrBlank()) {
+        val msgView = mkText(message, 14.5f, getColor(R.color.sub)).apply {
+            setLineSpacing(0f, 1.25f)
+        }
+        val scroll = android.widget.ScrollView(this).apply { addView(msgView) }
+        card.addView(scroll, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(4) })
+    }
+    if (!negativeText.isNullOrBlank() || !positiveText.isNullOrBlank()) {
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, px(16), 0, 0)
+        }
+        if (!negativeText.isNullOrBlank()) {
+            actions.addView(
+                mkPill(negativeText, 0, getColor(R.color.line), getColor(R.color.text), getColor(R.color.ripple)) {
+                    d.dismiss(); onNegative?.invoke()
+                },
+                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(8) }
+            )
+        }
+        if (!positiveText.isNullOrBlank()) {
+            val fill = getColor(if (dangerPositive) R.color.danger else R.color.emerald)
+            actions.addView(
+                mkPill(positiveText, fill, 0, 0xFFFFFFFF.toInt(), 0x33FFFFFF) {
+                    d.dismiss(); onPositive?.invoke()
+                }
+            )
+        }
+        card.addView(actions)
+    }
+
+    val outer = FrameLayout(this).apply {
+        setPadding(px(20), px(16), px(20), px(16))
+        addView(card, FrameLayout.LayoutParams(-1, -2))
+    }
+    d.setContentView(outer)
+    if (onDismiss != null) d.setOnDismissListener { onDismiss() }
+    d.window?.apply {
+        setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
+        setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        setGravity(Gravity.CENTER)
+    }
+    d.show()
+    return d
 }
 
 /**
@@ -609,21 +930,29 @@ abstract class SahlActivity : Activity() {
  */
 class SwipeRow(
     ctx: Context, val content: View, bg: Int,
-    rightIcon: Int, rightColor: Int, private val onRight: () -> Unit,
-    leftIcon: Int, leftColor: Int, private val onLeft: () -> Unit
+    rightIcon: Int, rightColor: Int, private var onRight: () -> Unit,
+    leftIcon: Int, leftColor: Int, private var onLeft: () -> Unit
 ) : FrameLayout(ctx) {
+    var swipeEnabled: Boolean = true
     private val d = ctx.resources.displayMetrics.density
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
     private var downX = 0f; private var downY = 0f
     private var dragging = false; private var armed = false
-    private val rightBg = side(rightIcon, rightColor, Gravity.START or Gravity.CENTER_VERTICAL)
-    private val leftBg = side(leftIcon, leftColor, Gravity.END or Gravity.CENTER_VERTICAL)
+    private val rightIconView = ImageView(ctx).apply {
+        setImageResource(rightIcon); imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+    }
+    private val leftIconView = ImageView(ctx).apply {
+        setImageResource(leftIcon); imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+    }
+    private val rightBg = side(rightIconView, rightColor, Gravity.START or Gravity.CENTER_VERTICAL)
+    private val leftBg = side(leftIconView, leftColor, Gravity.END or Gravity.CENTER_VERTICAL)
 
-    private fun side(icon: Int, color: Int, g: Int) = FrameLayout(context).apply {
+    private fun side(iv: ImageView, color: Int, g: Int) = FrameLayout(context).apply {
         setBackgroundColor(color); visibility = View.INVISIBLE
         layoutDirection = View.LAYOUT_DIRECTION_LTR
-        addView(ImageView(context).apply { setImageResource(icon); imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt()) },
-            LayoutParams((26 * d).toInt(), (26 * d).toInt(), g).apply { marginStart = (24 * d).toInt(); marginEnd = (24 * d).toInt() })
+        addView(iv, LayoutParams((26 * d).toInt(), (26 * d).toInt(), g).apply {
+            marginStart = (24 * d).toInt(); marginEnd = (24 * d).toInt()
+        })
     }
 
     init {
@@ -632,7 +961,24 @@ class SwipeRow(
         addView(content, LayoutParams(-1, -2))
     }
 
+    /** Updates the left-swipe icon and colour when recycling the row. */
+    fun updateLeft(icon: Int, color: Int) {
+        leftIconView.setImageResource(icon)
+        leftBg.setBackgroundColor(color)
+    }
+
+    /** Resets any active swipe translation when recycling the row. */
+    fun resetSwipe() {
+        content.animate().cancel()
+        content.translationX = 0f
+        rightBg.visibility = View.INVISIBLE
+        leftBg.visibility = View.INVISIBLE
+        dragging = false
+        armed = false
+    }
+
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        if (!swipeEnabled) return false
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; dragging = false; armed = false }
             MotionEvent.ACTION_MOVE -> {
