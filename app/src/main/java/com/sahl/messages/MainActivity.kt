@@ -1,12 +1,13 @@
 package com.sahl.messages
 
 import android.Manifest
-import android.app.AlertDialog
 import android.app.role.RoleManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.database.ContentObserver
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -38,6 +39,10 @@ class MainActivity : SahlActivity() {
     private lateinit var list: ListView
     private lateinit var banner: LinearLayout
     private lateinit var empty: LinearLayout
+    private lateinit var emptyIcon: ImageView
+    private lateinit var emptyText: TextView
+    private lateinit var emptyShowAll: TextView
+    private lateinit var searchInput: EditText
     private lateinit var chips: LinearLayout
     private var shown: List<Conversation> = emptyList()
     private val adapter = Adapter()
@@ -116,7 +121,8 @@ class MainActivity : SahlActivity() {
         root.addView(folderBar)
         banner = card().apply { background = round(col(R.color.tonal), 22f); elevation = 0f }
         root.addView(banner, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(4), px(16), px(6)) })
-        val (search, _) = searchBox(getString(R.string.search)) { query = it; filter() }
+        val (search, searchEt) = searchBox(getString(R.string.search)) { query = it; filter() }
+        searchInput = searchEt
         root.addView(search, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(2), px(16), px(6)) })
         chips = LinearLayout(this).apply { setPaddingRelative(px(16), px(2), px(16), px(6)) }
         chipsScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }
@@ -135,10 +141,28 @@ class MainActivity : SahlActivity() {
             adapter = this@MainActivity.adapter
         }
         body.addView(list, FrameLayout.LayoutParams(-1, -1))
+        val ar = resources.configuration.locales[0].language == "ar"
         empty = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; visibility = View.GONE
-            addView(icon(R.drawable.ic_chat, col(R.color.line), 64))
-            addView(text(getString(R.string.no_messages), 15f, col(R.color.sub)).apply { gravity = Gravity.CENTER; setPadding(0, px(12), 0, 0) })
+            setPadding(px(32), px(24), px(32), px(96))
+            emptyIcon = ImageView(this@MainActivity).apply {
+                setImageResource(R.drawable.ic_chat)
+                imageTintList = ColorStateList.valueOf(col(R.color.emerald))
+            }
+            val badge = FrameLayout(this@MainActivity).apply {
+                background = oval(col(R.color.tonal))
+                addView(emptyIcon, FrameLayout.LayoutParams(px(30), px(30), Gravity.CENTER))
+            }
+            addView(badge, LinearLayout.LayoutParams(px(64), px(64)))
+            emptyText = text(getString(R.string.no_messages), 15f, col(R.color.sub)).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, px(14), 0, 0)
+            }
+            addView(emptyText)
+            emptyShowAll = pillButton(if (ar) "عرض الكل" else "Show All", PillStyle.TONAL, compact = true) {
+                resetFilters()
+            }.apply { visibility = View.GONE }
+            addView(emptyShowAll, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(14) })
         }
         body.addView(empty, FrameLayout.LayoutParams(-1, -1))
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -187,13 +211,15 @@ class MainActivity : SahlActivity() {
         if (req == 70 && res == RESULT_OK) {
             val uri = data?.data ?: return
             val report = lastBankReport ?: return
-            Thread {
-                val ok = try {
-                    contentResolver.openOutputStream(uri)?.use { it.write(BankSummary.toCsv(report).toByteArray(Charsets.UTF_8)) }
-                    true
-                } catch (_: Exception) { false }
-                runOnUiThread { if (ok) toast(R.string.csv_exported) else toast(R.string.backup_failed) }
-            }.start()
+            runBg(
+                work = {
+                    try {
+                        contentResolver.openOutputStream(uri)?.use { it.write(BankSummary.toCsv(report).toByteArray(Charsets.UTF_8)) }
+                        true
+                    } catch (_: Exception) { false }
+                },
+                onUi = { ok -> if (ok) toast(R.string.csv_exported) else toast(R.string.backup_failed) }
+            )
             return
         }
         // Android blocks SMS for apps installed from a file until "restricted settings" are allowed
@@ -201,11 +227,15 @@ class MainActivity : SahlActivity() {
     }
 
     private fun restrictedHelp() {
-        AlertDialog.Builder(this).setTitle(R.string.restricted_title).setMessage(R.string.restricted_steps)
-            .setPositiveButton(R.string.open_app_info) { _, _ ->
-                try { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))) } catch (e: Exception) { }
+        sahlAlertDialog(
+            title = getString(R.string.restricted_title),
+            message = getString(R.string.restricted_steps),
+            positiveText = getString(R.string.open_app_info),
+            negativeText = getString(R.string.cancel),
+            onPositive = {
+                try { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))) } catch (_: Exception) { }
             }
-            .setNegativeButton(R.string.cancel, null).show()
+        )
     }
 
     private fun renderBanner() {
@@ -282,16 +312,19 @@ class MainActivity : SahlActivity() {
             else -> (pickedDay ?: today).let { it to it.plusDays(1) }
         }
         val a = from.atStartOfDay(zone).toInstant().toEpochMilli(); val b = to.atStartOfDay(zone).toInstant().toEpochMilli()
-        Thread {
-            val set = HashSet<Long>()
-            try {
-                contentResolver.query(Telephony.Sms.CONTENT_URI, arrayOf(Telephony.Sms.THREAD_ID), "${Telephony.Sms.DATE}>=? AND ${Telephony.Sms.DATE}<?",
-                    arrayOf(a.toString(), b.toString()), null)?.use { while (it.moveToNext()) set.add(it.getLong(0)) }
-                contentResolver.query(Telephony.Mms.CONTENT_URI, arrayOf("thread_id"), "date>=? AND date<?",
-                    arrayOf((a / 1000).toString(), (b / 1000).toString()), null)?.use { while (it.moveToNext()) set.add(it.getLong(0)) }
-            } catch (e: Exception) { }
-            runOnUiThread { dateThreads = set; filter() }
-        }.start()
+        runBg(
+            work = {
+                val set = HashSet<Long>()
+                try {
+                    contentResolver.query(Telephony.Sms.CONTENT_URI, arrayOf(Telephony.Sms.THREAD_ID), "${Telephony.Sms.DATE}>=? AND ${Telephony.Sms.DATE}<?",
+                        arrayOf(a.toString(), b.toString()), null)?.use { while (it.moveToNext()) set.add(it.getLong(0)) }
+                    contentResolver.query(Telephony.Mms.CONTENT_URI, arrayOf("thread_id"), "date>=? AND date<?",
+                        arrayOf((a / 1000).toString(), (b / 1000).toString()), null)?.use { while (it.moveToNext()) set.add(it.getLong(0)) }
+                } catch (_: Exception) { }
+                set
+            },
+            onUi = { set -> dateThreads = set; filter() }
+        )
     }
 
     private fun load() {
@@ -301,19 +334,19 @@ class MainActivity : SahlActivity() {
             Names.seed(cached)
             renderChips(); filter()
         }
-        Thread {
+        runBg(work = {
             hiddenLookups = ChatVault.contactsVaultLookups(this)
             // 1. Fast pass: load latest conversations using already-cached contact names so new messages show immediately
-            val fast = try { Sms.conversations(this, lookupContacts = false) } catch (e: Exception) { emptyList() }
-            if (fast.isNotEmpty()) runOnUiThread { all = fast; renderChips(); filter() }
+            val fast = try { Sms.conversations(this, lookupContacts = false) } catch (_: Exception) { emptyList() }
+            if (fast.isNotEmpty()) postUi { all = fast; renderChips(); filter() }
             // 2. Full pass: resolve any missing contact names in the background
-            val c = try { Sms.conversations(this, lookupContacts = true) } catch (e: Exception) { fast }
+            val c = try { Sms.conversations(this, lookupContacts = true) } catch (_: Exception) { fast }
             Spam.warmGuardCache(this, c.filter { !it.saved && !it.group }.map { it.address })
-            runOnUiThread { all = c; renderChips(); filter() }
+            postUi { all = c; renderChips(); filter() }
             saveCache(c)
             Cleanup.run(this)
             Scheduled.sendDue(this)
-        }.start()
+        })
     }
 
     private fun bucketOf(cv: Conversation): Int = when {
@@ -332,6 +365,45 @@ class MainActivity : SahlActivity() {
         clearSelection()
         syncSelectionChrome()
         filter()
+    }
+
+    private fun resetFilters() {
+        unreadOnly = false
+        cat = -1
+        dateFilter = 0
+        pickedDay = null
+        dateThreads = null
+        if (query.isNotEmpty()) {
+            query = ""
+            searchInput.setText("")
+        }
+        renderChips()
+        renderDates()
+        filter()
+    }
+
+    private fun updateEmptyState() {
+        val showEmpty = shown.isEmpty() && granted()
+        empty.visibility = if (showEmpty) View.VISIBLE else View.GONE
+        if (!showEmpty) return
+        val ar = resources.configuration.locales[0].language == "ar"
+        val hasInboxFilter = folder == 0 && (unreadOnly || cat != -1 || dateFilter != 0)
+        val hasSearch = query.isNotBlank()
+        val (ic, msg) = when {
+            hasSearch -> R.drawable.ic_search to if (ar) "لا توجد نتائج مطابقة" else "No matching messages"
+            folder == 1 -> R.drawable.ic_history to if (ar) "لا توجد محادثات مؤرشفة" else "No archived conversations"
+            folder == 2 -> R.drawable.ic_block to if (ar) "لا توجد رسائل مزعجة أو محظورة" else "No spam or blocked messages"
+            folder == 3 -> R.drawable.ic_lock to if (ar) "لا توجد محادثات مقفلة" else "No locked chats"
+            unreadOnly -> R.drawable.ic_check to getString(R.string.no_unread)
+            cat == Category.CODES -> R.drawable.ic_chat to if (ar) "لا توجد رموز تحقق" else "No verification codes"
+            cat == Category.BANKS -> R.drawable.ic_work to if (ar) "لا توجد رسائل بنكية" else "No bank messages"
+            cat == Category.OFFERS -> R.drawable.ic_label to if (ar) "لا توجد عروض" else "No offers"
+            cat == Category.PERSONAL || dateFilter != 0 -> R.drawable.ic_chat to if (ar) "لا توجد رسائل تطابق الفلتر" else "No messages match this filter"
+            else -> R.drawable.ic_chat to getString(R.string.no_messages)
+        }
+        emptyIcon.setImageResource(ic)
+        emptyText.text = msg
+        emptyShowAll.visibility = if (hasSearch || hasInboxFilter) View.VISIBLE else View.GONE
     }
 
     private fun filter() {
@@ -353,16 +425,16 @@ class MainActivity : SahlActivity() {
             } else {
                 pendingSearch?.let { main.removeCallbacks(it) }
                 val r = Runnable {
-                    Thread {
-                        val matches = deepSearch(q)
-                        runOnUiThread {
+                    runBg(
+                        work = { deepSearch(q) },
+                        onUi = { matches ->
                             if (query == q) {
                                 lastDeepQuery = q
                                 searchMatches = matches
                                 filter()
                             }
                         }
-                    }.start()
+                    )
                 }
                 pendingSearch = r
                 main.postDelayed(r, 180)
@@ -378,7 +450,7 @@ class MainActivity : SahlActivity() {
         syncSelectionChrome()
         refreshBankSummary()
         adapter.notifyDataSetChanged()
-        empty.visibility = if (shown.isEmpty() && granted()) View.VISIBLE else View.GONE
+        updateEmptyState()
     }
 
     private fun deepSearch(q: String): Map<Long, Pair<Long, String>> = try {
@@ -396,7 +468,7 @@ class MainActivity : SahlActivity() {
             }
         }
         out
-    } catch (e: Exception) { emptyMap() }
+    } catch (_: Exception) { emptyMap() }
 
     private fun refreshBankSummary() {
         if (folder != 0 || cat != Category.BANKS || !granted()) {
@@ -413,13 +485,13 @@ class MainActivity : SahlActivity() {
             renderBankCard(lastBankReport!!)
             return
         }
-        Thread {
-            val report = BankSummary.analyze(this, bankConvs)
-            runOnUiThread {
+        runBg(
+            work = { BankSummary.analyze(this, bankConvs) },
+            onUi = { report ->
                 lastBankKey = key
                 if (folder == 0 && cat == Category.BANKS) renderBankCard(report)
             }
-        }.start()
+        )
     }
 
     private fun renderBankCard(report: BankReport) {
@@ -592,7 +664,7 @@ class MainActivity : SahlActivity() {
         all = all.map { if (it.unread > 0) it.copy(unread = 0) else it }
         renderChips(); filter(); saveCache(all)
         toast(R.string.all_marked_read)
-        Thread { Sms.markAllRead(this) }.start()
+        runBg(work = { Sms.markAllRead(this) })
     }
 
     private fun markSelectedRead() {
@@ -601,7 +673,7 @@ class MainActivity : SahlActivity() {
         clearSelection()
         markReadLocally(ids)
         toast(R.string.marked_read)
-        Thread { for (id in ids) Sms.markRead(this, id) }.start()
+        runBg(work = { for (id in ids) Sms.markRead(this, id) })
     }
 
     private fun markSelectedUnread() {
@@ -611,7 +683,7 @@ class MainActivity : SahlActivity() {
         var changed = false
         all = all.map { if (it.threadId in ids && it.unread == 0) { changed = true; it.copy(unread = 1) } else it }
         if (changed) { renderChips(); filter(); saveCache(all) }
-        Thread { for (id in ids) Sms.markUnread(this, id) }.start()
+        runBg(work = { for (id in ids) Sms.markUnread(this, id) })
     }
 
     private fun togglePinSelected() {
@@ -670,14 +742,22 @@ class MainActivity : SahlActivity() {
     private fun deleteSelected() {
         val ids = selected.toSet()
         val msg = if (ids.size == 1) getString(R.string.delete_chat_q) else getString(R.string.delete_chats_q, ids.size)
-        AlertDialog.Builder(this).setMessage(msg)
-            .setPositiveButton(R.string.delete) { _, _ ->
+        sahlAlertDialog(
+            title = getString(R.string.delete_chat),
+            message = msg,
+            positiveText = getString(R.string.delete),
+            negativeText = getString(R.string.cancel),
+            dangerPositive = true,
+            onPositive = {
                 clearSelection()
                 all = all.filter { it.threadId !in ids }
                 renderChips(); filter(); saveCache(all)
-                Thread { for (id in ids) Sms.deleteThread(this, id); runOnUiThread { load() } }.start()
+                runBg(
+                    work = { for (id in ids) Sms.deleteThread(this, id) },
+                    onUi = { load() }
+                )
             }
-            .setNegativeButton(R.string.cancel, null).show()
+        )
     }
 
     private fun selectionMenu() {
@@ -737,100 +817,164 @@ class MainActivity : SahlActivity() {
         }
     }
 
+    private class RowHolder(
+        val swipe: SwipeRow,
+        val row: LinearLayout,
+        val avatarBg: GradientDrawable,
+        val avatarPhoto: ImageView,
+        val avatarLetter: TextView,
+        val avatarIcon: ImageView,
+        val titleView: TextView,
+        val notInContactsView: TextView,
+        val pinIcon: ImageView,
+        val muteIcon: ImageView,
+        val simBadge: TextView,
+        val timeView: TextView,
+        val otpBadge: TextView,
+        val snippetView: TextView,
+        val unreadBadge: TextView
+    ) {
+        var bound: Conversation? = null
+        var boundOtp: String? = null
+    }
+
     private inner class Adapter : BaseAdapter() {
+        private val tfNormal by lazy { Typeface.create(font, Typeface.NORMAL) }
+        private val tfBold by lazy { Typeface.create(font, Typeface.BOLD) }
+        private val colBg by lazy { col(R.color.bg) }
+        private val colTonal by lazy { col(R.color.tonal) }
+        private val colEmerald by lazy { col(R.color.emerald) }
+        private val colText by lazy { col(R.color.text) }
+        private val colSub by lazy { col(R.color.sub) }
+        private val colGold by lazy { col(R.color.gold) }
+        private val colDanger by lazy { col(R.color.danger) }
+        private val colOk by lazy { col(R.color.ok) }
+        private val tintWhite = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+        private val tintAvatarFallback = ColorStateList.valueOf(0xCCFFFFFF.toInt())
+
         override fun getCount() = shown.size
         override fun getItem(p: Int) = shown[p]
         override fun getItemId(p: Int) = shown[p].threadId
         override fun hasStableIds() = true
-        override fun getView(p: Int, cv: View?, parent: ViewGroup): View {
-            val c = shown[p]
-            val title = c.name ?: c.address
-            val isSel = c.threadId in selected
+
+        private fun createHolder(): RowHolder {
+            var holderRef: RowHolder? = null
             val row = LinearLayout(this@MainActivity).apply {
-                gravity = Gravity.CENTER_VERTICAL; setPaddingRelative(px(18), px(10), px(18), px(10))
-                setBackgroundColor(col(if (isSel) R.color.tonal else R.color.bg))
-                setOnClickListener { if (selecting) toggleSelect(c.threadId) else open(c) }
-                setOnLongClickListener { toggleSelect(c.threadId); true }
-            }.press(0f)
-            val (f, iv, letter) = avatar(50)
-            if (isSel) {
-                f.background = oval(col(R.color.emerald))
-                letter.visibility = View.GONE
-                iv.visibility = View.GONE
-                iv.tag = null
-                f.addView(ImageView(this@MainActivity).apply {
-                    setImageResource(R.drawable.ic_check)
-                    imageTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
-                }, FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER))
-            } else {
-                f.background = oval(avatarColor(title))
-                letter.text = if (c.name != null) Norm.section(c.name).let { if (it == "#") "" else it } else ""
-                if (letter.text.isEmpty()) f.addView(ImageView(this@MainActivity).apply {
-                    setImageResource(if (c.group) R.drawable.ic_people else if (c.address.any { it.isLetter() }) R.drawable.ic_work else R.drawable.ic_person_add)
-                    imageTintList = ColorStateList.valueOf(0xCCFFFFFF.toInt())
-                }, FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER))
-                Thumbs.load(this@MainActivity, c.photo, iv, letter)
-            }
-            row.addView(f)
-            val t = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(px(14), 0, px(8), 0) }
-            val top = LinearLayout(this@MainActivity).apply { gravity = Gravity.CENTER_VERTICAL }
-            val bold = c.unread > 0
-            top.addView(text(title, 16f, col(R.color.text), bold).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
-                LinearLayout.LayoutParams(0, -2, 1f))
-            if (c.name != null && !c.saved) top.addView(text(getString(R.string.not_in_contacts), 11f, col(R.color.sub)).apply {
-                (layoutParams as? LinearLayout.LayoutParams)?.marginEnd = px(6)
-                setPaddingRelative(0, 0, px(6), 0)
-            })
-            if (c.pinned) top.addView(icon(R.drawable.ic_star, col(R.color.gold), 14).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = px(4) })
-            if (c.muted) top.addView(icon(R.drawable.ic_bell, col(R.color.sub), 14).apply { alpha = 0.5f; (layoutParams as LinearLayout.LayoutParams).marginEnd = px(4) })
-            simLabels[c.subId]?.let { sim ->
-                top.addView(text(sim, 10f, col(R.color.sub), true).apply {
-                    background = round(col(R.color.tonal), 8f); setPadding(px(6), px(1), px(6), px(1))
-                }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) })
-            }
-            top.addView(text(stamp(c.date), 12f, if (bold) col(R.color.emerald) else col(R.color.sub), bold))
-            t.addView(top)
-            val bottom = LinearLayout(this@MainActivity).apply { gravity = Gravity.CENTER_VERTICAL }
-            Sms.otp(c.snippet)?.let { code -> bottom.addView(text(code, 12f, col(R.color.emerald), true).apply {
-                background = round(col(R.color.tonal), 10f); setPadding(px(8), px(2), px(8), px(2))
+                gravity = Gravity.CENTER_VERTICAL
+                setPaddingRelative(px(18), px(10), px(18), px(10))
+                setBackgroundColor(colBg)
                 setOnClickListener {
+                    val c = holderRef?.bound ?: return@setOnClickListener
+                    if (selecting) toggleSelect(c.threadId) else open(c)
+                }
+                setOnLongClickListener {
+                    val c = holderRef?.bound ?: return@setOnLongClickListener false
+                    toggleSelect(c.threadId)
+                    true
+                }
+            }.press(0f)
+
+            val avatarBg = oval(colEmerald)
+            val avatarFrame = FrameLayout(this@MainActivity).apply {
+                background = avatarBg
+                clipToOutline = true
+                layoutParams = LinearLayout.LayoutParams(px(50), px(50))
+            }
+            val avatarLetter = text("", 20f, 0xFFFFFFFF.toInt(), true).apply { gravity = Gravity.CENTER }
+            val avatarIcon = ImageView(this@MainActivity).apply { visibility = View.GONE }
+            val avatarPhoto = ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+            avatarFrame.addView(avatarLetter, FrameLayout.LayoutParams(-1, -1))
+            avatarFrame.addView(avatarIcon, FrameLayout.LayoutParams(px(24), px(24), Gravity.CENTER))
+            avatarFrame.addView(avatarPhoto, FrameLayout.LayoutParams(-1, -1))
+            row.addView(avatarFrame)
+
+            val contentCol = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPaddingRelative(px(14), 0, px(8), 0)
+            }
+            val top = LinearLayout(this@MainActivity).apply { gravity = Gravity.CENTER_VERTICAL }
+            val titleView = text("", 16f, colText, false).apply {
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            top.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f))
+
+            val notInContactsView = text(getString(R.string.not_in_contacts), 11f, colSub).apply {
+                setPaddingRelative(0, 0, px(6), 0)
+                visibility = View.GONE
+            }
+            top.addView(notInContactsView, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) })
+
+            val pinIcon = icon(R.drawable.ic_star, colGold, 14).apply {
+                (layoutParams as LinearLayout.LayoutParams).marginEnd = px(4)
+                visibility = View.GONE
+            }
+            top.addView(pinIcon)
+
+            val muteIcon = icon(R.drawable.ic_bell, colSub, 14).apply {
+                alpha = 0.5f
+                (layoutParams as LinearLayout.LayoutParams).marginEnd = px(4)
+                visibility = View.GONE
+            }
+            top.addView(muteIcon)
+
+            val simBadge = text("", 10f, colSub, true).apply {
+                background = round(colTonal, 8f)
+                setPadding(px(6), px(1), px(6), px(1))
+                visibility = View.GONE
+            }
+            top.addView(simBadge, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) })
+
+            val timeView = text("", 12f, colSub, false)
+            top.addView(timeView)
+            contentCol.addView(top)
+
+            val bottom = LinearLayout(this@MainActivity).apply { gravity = Gravity.CENTER_VERTICAL }
+            val otpBadge = text("", 12f, colEmerald, true).apply {
+                background = round(colTonal, 10f)
+                setPadding(px(8), px(2), px(8), px(2))
+                visibility = View.GONE
+                setOnClickListener {
+                    val h = holderRef ?: return@setOnClickListener
+                    val c = h.bound ?: return@setOnClickListener
+                    val code = h.boundOtp ?: return@setOnClickListener
                     if (selecting) toggleSelect(c.threadId)
                     else {
-                        getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("code", code))
+                        getSystemService(android.content.ClipboardManager::class.java)
+                            .setPrimaryClip(android.content.ClipData.newPlainText("code", code))
                         toast(R.string.copied)
                     }
                 }
-            }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) }) }
-            val matchedBody = searchMatches[c.threadId]?.second?.replace('\n', ' ')
-            val draft = if (matchedBody == null) Drafts.get(this@MainActivity, c.threadId, c.address).trim().replace('\n', ' ') else ""
-            val snippetText: CharSequence = when {
-                matchedBody != null -> highlightSearch(matchedBody)
-                draft.isNotEmpty() -> {
-                    val prefix = getString(R.string.draft_prefix)
-                    SpannableString(prefix + draft).apply {
-                        setSpan(ForegroundColorSpan(col(R.color.danger)), 0, prefix.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                }
-                else -> (if (c.outgoing) getString(R.string.you) + " " else "") + c.snippet.replace('\n', ' ')
             }
-            bottom.addView(text(snippetText, 14f,
-                if (bold) col(R.color.text) else col(R.color.sub)).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, px(2), 0, 0) },
-                LinearLayout.LayoutParams(0, -2, 1f))
-            if (bold) bottom.addView(text(c.unread.toString(), 11f, 0xFFFFFFFF.toInt(), true).apply {
-                gravity = Gravity.CENTER; background = round(col(R.color.emerald), 10f); setPadding(px(7), px(2), px(7), px(2))
-            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) })
-            t.addView(bottom)
-            row.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
-            if (selecting) return row
-            val leftIcon = if (c.unread > 0 || folder != 0) R.drawable.ic_check else R.drawable.ic_history
-            val leftCol = if (c.unread > 0 || folder != 0) col(R.color.emerald) else col(R.color.gold)
-            return SwipeRow(this@MainActivity, row, col(R.color.bg),
-                R.drawable.ic_call, col(R.color.ok), { Sahl.callVia(this@MainActivity, c.address) },
-                leftIcon, leftCol, {
+            bottom.addView(otpBadge, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) })
+
+            val snippetView = text("", 14f, colSub, false).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, px(2), 0, 0)
+            }
+            bottom.addView(snippetView, LinearLayout.LayoutParams(0, -2, 1f))
+
+            val unreadBadge = text("", 11f, 0xFFFFFFFF.toInt(), true).apply {
+                gravity = Gravity.CENTER
+                background = round(colEmerald, 10f)
+                setPadding(px(7), px(2), px(7), px(2))
+                visibility = View.GONE
+            }
+            bottom.addView(unreadBadge, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(8) })
+            contentCol.addView(bottom)
+            row.addView(contentCol, LinearLayout.LayoutParams(0, -2, 1f))
+
+            val swipe = SwipeRow(
+                this@MainActivity, row, colBg,
+                R.drawable.ic_call, colOk,
+                onRight = { holderRef?.bound?.let { Sahl.callVia(this@MainActivity, it.address) } },
+                R.drawable.ic_check, colEmerald,
+                onLeft = {
+                    val c = holderRef?.bound ?: return@SwipeRow
                     if (c.unread > 0) {
                         if (!Sms.isDefault(this@MainActivity)) { toast(R.string.make_default); return@SwipeRow }
                         markReadLocally(c.threadId)
-                        Thread { Sms.markRead(this@MainActivity, c.threadId) }.start()
+                        runBg(work = { Sms.markRead(this@MainActivity, c.threadId) })
                     } else if (folder == 0) {
                         Archive.setArchived(this@MainActivity, listOf(c.threadId), true)
                         toast(R.string.archived_toast)
@@ -840,7 +984,111 @@ class MainActivity : SahlActivity() {
                         toast(R.string.unarchived_toast)
                         filter()
                     }
-                })
+                }
+            )
+            val holder = RowHolder(
+                swipe, row, avatarBg, avatarPhoto, avatarLetter, avatarIcon,
+                titleView, notInContactsView, pinIcon, muteIcon, simBadge, timeView,
+                otpBadge, snippetView, unreadBadge
+            )
+            holderRef = holder
+            swipe.tag = holder
+            return holder
+        }
+
+        override fun getView(p: Int, cv: View?, parent: ViewGroup): View {
+            val holder = (cv?.tag as? RowHolder) ?: createHolder()
+            val c = shown[p]
+            val title = c.name ?: c.address
+            val isSel = c.threadId in selected
+            val bold = c.unread > 0
+
+            holder.bound = c
+            holder.swipe.resetSwipe()
+            holder.swipe.swipeEnabled = !selecting
+            holder.row.setBackgroundColor(if (isSel) colTonal else colBg)
+
+            if (isSel) {
+                holder.avatarBg.setColor(colEmerald)
+                holder.avatarLetter.visibility = View.GONE
+                holder.avatarPhoto.visibility = View.GONE
+                holder.avatarPhoto.tag = null
+                holder.avatarPhoto.setImageDrawable(null)
+                holder.avatarIcon.setImageResource(R.drawable.ic_check)
+                holder.avatarIcon.imageTintList = tintWhite
+                holder.avatarIcon.visibility = View.VISIBLE
+            } else {
+                holder.avatarBg.setColor(avatarColor(title))
+                val letter = if (c.name != null) Norm.section(c.name).let { if (it == "#") "" else it } else ""
+                holder.avatarLetter.text = letter
+                holder.avatarPhoto.visibility = View.VISIBLE
+                if (letter.isEmpty()) {
+                    holder.avatarIcon.setImageResource(
+                        if (c.group) R.drawable.ic_people
+                        else if (c.address.any { it.isLetter() }) R.drawable.ic_work
+                        else R.drawable.ic_person_add
+                    )
+                    holder.avatarIcon.imageTintList = tintAvatarFallback
+                    holder.avatarIcon.visibility = View.VISIBLE
+                } else {
+                    holder.avatarIcon.visibility = View.GONE
+                }
+                Thumbs.load(this@MainActivity, c.photo, holder.avatarPhoto, holder.avatarLetter)
+            }
+
+            holder.titleView.text = title
+            holder.titleView.typeface = if (bold) tfBold else tfNormal
+            holder.notInContactsView.visibility = if (c.name != null && !c.saved) View.VISIBLE else View.GONE
+            holder.pinIcon.visibility = if (c.pinned) View.VISIBLE else View.GONE
+            holder.muteIcon.visibility = if (c.muted) View.VISIBLE else View.GONE
+
+            val sim = simLabels[c.subId]
+            if (sim != null) {
+                holder.simBadge.text = sim
+                holder.simBadge.visibility = View.VISIBLE
+            } else {
+                holder.simBadge.visibility = View.GONE
+            }
+
+            holder.timeView.text = stamp(c.date)
+            holder.timeView.setTextColor(if (bold) colEmerald else colSub)
+            holder.timeView.typeface = if (bold) tfBold else tfNormal
+
+            val code = Sms.otp(c.snippet)
+            holder.boundOtp = code
+            if (code != null) {
+                holder.otpBadge.text = code
+                holder.otpBadge.visibility = View.VISIBLE
+            } else {
+                holder.otpBadge.visibility = View.GONE
+            }
+
+            val matchedBody = searchMatches[c.threadId]?.second?.replace('\n', ' ')
+            val draft = if (matchedBody == null) Drafts.get(this@MainActivity, c.threadId, c.address).trim().replace('\n', ' ') else ""
+            val snippetText: CharSequence = when {
+                matchedBody != null -> highlightSearch(matchedBody)
+                draft.isNotEmpty() -> {
+                    val prefix = getString(R.string.draft_prefix)
+                    SpannableString(prefix + draft).apply {
+                        setSpan(ForegroundColorSpan(colDanger), 0, prefix.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                }
+                else -> (if (c.outgoing) getString(R.string.you) + " " else "") + c.snippet.replace('\n', ' ')
+            }
+            holder.snippetView.text = snippetText
+            holder.snippetView.setTextColor(if (bold) colText else colSub)
+
+            if (bold) {
+                holder.unreadBadge.text = c.unread.toString()
+                holder.unreadBadge.visibility = View.VISIBLE
+            } else {
+                holder.unreadBadge.visibility = View.GONE
+            }
+
+            val leftIcon = if (c.unread > 0 || folder != 0) R.drawable.ic_check else R.drawable.ic_history
+            val leftCol = if (c.unread > 0 || folder != 0) colEmerald else colGold
+            holder.swipe.updateLeft(leftIcon, leftCol)
+            return holder.swipe
         }
     }
 }

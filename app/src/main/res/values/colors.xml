@@ -14,4 +14,8 @@
     <color name="ripple">#220B5D4B</color>
     <color name="danger">#D64545</color>
     <color name="ok">#1E9E63</color>
+    <color name="warn_bg">#FDF3DC</color>
+    <color name="warn_fg">#8A5A00</color>
+    <color name="danger_bg">#FDEAEA</color>
+    <color name="danger_fg">#A82424</color>
 </resources>

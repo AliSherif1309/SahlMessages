@@ -92,14 +92,14 @@ object SahlUnionApps {
             } else {
                 val badge = FrameLayout(c).apply {
                     background = GradientDrawable().apply {
-                        setColor(0xFF0B3B30.toInt())
+                        setColor(c.getColor(R.color.emerald_dark))
                         cornerRadius = px(12).toFloat()
-                        setStroke(px(1), 0xFFD4AF37.toInt())
+                        setStroke(px(1), c.getColor(R.color.gold))
                     }
                     addView(TextView(c).apply {
                         text = "⬇"
                         textSize = 17f
-                        setTextColor(0xFFF5C84C.toInt())
+                        setTextColor(c.getColor(R.color.w_gold))
                         gravity = Gravity.CENTER
                     }, FrameLayout.LayoutParams(-1, -1))
                 }
@@ -136,7 +136,7 @@ object SahlUnionApps {
             Toast.LENGTH_SHORT
         ).show()
 
-        Thread {
+        Sahl.io.execute {
             val fallback = "https://github.com/AliSherif1309/${app.repo}/releases/latest"
             val target = try {
                 val con = (URL("https://api.github.com/repos/AliSherif1309/${app.repo}/releases/latest").openConnection() as HttpURLConnection).apply {
@@ -170,6 +170,6 @@ object SahlUnionApps {
                     appCtx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 } catch (_: Exception) { }
             }
-        }.start()
+        }
     }
 }

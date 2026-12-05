@@ -69,12 +69,13 @@ object Updater {
             val r = fetchNewer() ?: return@Thread
             a.runOnUiThread {
                 if (a.isFinishing || a.isDestroyed) return@runOnUiThread
-                android.app.AlertDialog.Builder(a)
-                    .setTitle(a.getString(R.string.update_available, r.name))
-                    .setMessage(r.notes.ifBlank { a.getString(R.string.install_update) })
-                    .setPositiveButton(R.string.install) { _, _ -> downloadAndInstall(a, r) }
-                    .setNegativeButton(R.string.later, null)
-                    .show()
+                a.sahlAlertDialog(
+                    title = a.getString(R.string.update_available, r.name),
+                    message = r.notes.ifBlank { a.getString(R.string.install_update) },
+                    positiveText = a.getString(R.string.install),
+                    negativeText = a.getString(R.string.later),
+                    onPositive = { downloadAndInstall(a, r) }
+                )
             }
         }.start()
     }
