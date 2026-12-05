@@ -1,10 +1,13 @@
 package com.sahl.messages
 
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.database.ContentObserver
+import android.graphics.Bitmap
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -15,9 +18,11 @@ import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.util.Linkify
+import android.util.LruCache
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.widget.*
 import java.time.Instant
 import java.time.LocalDate
@@ -26,6 +31,20 @@ import java.time.format.DateTimeFormatter
 
 /** One conversation: bubbles, date separators, and a compose bar with SIM choice. */
 class ThreadActivity : SahlActivity() {
+    companion object {
+        private const val TYPE_SMS_IN = 0
+        private const val TYPE_SMS_OUT = 1
+        private const val TYPE_MMS_IN = 2
+        private const val TYPE_MMS_OUT = 3
+        private const val DRAFT_DEBOUNCE_MS = 400L
+
+        private val mmsImageCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(
+            (Runtime.getRuntime().maxMemory() / 1024L / 16L).toInt().coerceIn(4 * 1024, 24 * 1024)
+        ) {
+            override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+        }
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private var thread = 0L
     private lateinit var address: String
@@ -33,7 +52,12 @@ class ThreadActivity : SahlActivity() {
     private lateinit var input: EditText
     private lateinit var simChip: TextView
     private lateinit var counter: TextView
+    private var headerTitleView: TextView? = null
+    private lateinit var subtitleView: TextView
     private var msgs: List<Any> = emptyList()          // Msg (SMS) or MmsMsg (picture/group)
+    private var memberNames: Map<String, String> = emptyMap()
+    private val adapter = Bubbles()
+    private var scrollToBottomOnNextLoad = true
     private var members: List<String> = emptyList()
     private val group get() = members.size > 1
     private var image: Uri? = null
@@ -54,7 +78,10 @@ class ThreadActivity : SahlActivity() {
     private var highlightMsgId = -1L
     private var highlightActive = false
     private var isSavedContact = false
-    private val clearHighlight = Runnable { highlightActive = false; list.invalidateViews() }
+    private var resolvedName: String? = null
+    private var menuLoading = false
+    private val clearHighlight = Runnable { highlightActive = false; adapter.notifyDataSetChanged() }
+    private val saveDraftRunnable = Runnable { saveDraftNow() }
 
     private val observer = object : ContentObserver(main) {
         override fun onChange(selfChange: Boolean) { main.removeCallbacks(reload); main.postDelayed(reload, 250) }
@@ -66,20 +93,25 @@ class ThreadActivity : SahlActivity() {
         address = intent.getStringExtra("address") ?: ""
         thread = intent.getLongExtra("thread", 0L)
         members = address.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        if (thread == 0L && address.isNotBlank()) thread = if (group) try { Telephony.Threads.getOrCreateThreadId(this, members.toSet()) } catch (e: Exception) { 0L } else Sms.existingThreadFor(this, address)
-        val info = if (group) null else Names.info(this, address)
-        val name = if (group) Sms.groupName(this, members) else info?.name
-        val saved = group || (info?.saved == true)
-        isSavedContact = saved
+
+        // Immediate non-blocking render from memory cache; full lookup runs asynchronously below.
+        val cachedInfo = if (group) null else Names.cachedInfo(address)
+        val initialName = if (group) Sms.groupName(this, members, lookupContacts = false) else cachedInfo?.name
+        resolvedName = initialName
+        isSavedContact = group || (cachedInfo?.saved == true)
+
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(col(R.color.bg)) }
-        root.addView(header(name ?: address, true, listOf(
+        val hdr = header(initialName ?: address, true, listOf(
             R.drawable.ic_search to { toggleSearch() },
             R.drawable.ic_call to { Sahl.callVia(this, address) },
             R.drawable.ic_more to { menu() }
-        ), large = false))
+        ), large = false)
+        headerTitleView = (0 until hdr.childCount).map { hdr.getChildAt(it) }.firstOrNull { it is TextView } as? TextView
+        root.addView(hdr)
+
         searchBar = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            background = round(col(R.color.tonal), 18f)
+            background = round(col(R.color.tonal), 18f, col(R.color.line))
             setPadding(px(12), px(4), px(6), px(4))
             visibility = View.GONE
         }
@@ -106,19 +138,26 @@ class ThreadActivity : SahlActivity() {
         }.press(12f))
         searchBar.addView(iconButton(R.drawable.ic_close, 0, col(R.color.sub), 34, 18) { closeSearch() })
         root.addView(searchBar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(12), px(2), px(12), px(4)) })
-        if (group) root.addView(text(getString(R.string.group_of, members.size), 12f, col(R.color.sub)).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, px(4)) })
-        else if (saved || address.any { it.isLetter() }) Unit
-        else root.addView(text(listOfNotNull(if (name != null) address else null, getString(R.string.not_in_contacts),
-            Countries.of(address, Sahl.countryCode(this), rtl)).joinToString("  ·  "),
-            12f, col(R.color.sub)).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, px(4)) })
 
-        warnBox = text("", 13f, 0xFFFFFFFF.toInt()).apply {
-            background = round(0xFFB3261E.toInt(), 14f); setPadding(px(14), px(10), px(14), px(10)); visibility = View.GONE
+        subtitleView = text("", 12f, col(R.color.sub)).apply {
+            gravity = Gravity.CENTER
+            setPadding(px(12), 0, px(12), px(4))
+            visibility = View.GONE
+        }
+        root.addView(subtitleView, LinearLayout.LayoutParams(-1, -2))
+        updateHeaderSubtitle(initialName, isSavedContact)
+
+        warnBox = text("", 13f, col(R.color.danger_fg), true).apply {
+            background = round(col(R.color.danger_bg), 14f, col(R.color.danger))
+            setPadding(px(14), px(10), px(14), px(10))
+            visibility = View.GONE
         }
         root.addView(warnBox, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(12), px(4), px(12), px(4)) })
+
         list = ListView(this).apply {
-            divider = null; selector = android.graphics.drawable.ColorDrawable(0); isStackFromBottom = true
+            divider = null; selector = ColorDrawable(0); isStackFromBottom = true
             transcriptMode = ListView.TRANSCRIPT_MODE_NORMAL; clipToPadding = false; setPadding(0, px(8), 0, px(8))
+            adapter = this@ThreadActivity.adapter
         }
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -127,16 +166,14 @@ class ThreadActivity : SahlActivity() {
         root.addView(schedBox)
         // "Sending… Undo" bar
         undoBar = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL; background = round(col(R.color.tonal), 18f); visibility = View.GONE
+            gravity = Gravity.CENTER_VERTICAL; background = round(col(R.color.tonal), 18f, col(R.color.line)); visibility = View.GONE
             setPadding(px(16), px(8), px(8), px(8))
             addView(text(getString(R.string.sending_soon), 14f), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(text(getString(R.string.undo), 14f, col(R.color.emerald), true).apply {
-                setPadding(px(14), px(6), px(14), px(6)); setOnClickListener { undo() }
-            }.press(14f))
+            addView(pillButton(getString(R.string.undo), PillStyle.TONAL, compact = true) { undo() })
         }
         root.addView(undoBar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(12), px(4), px(12), 0) })
         // Quick reply suggestions
-        suggestBox = LinearLayout(this).apply { setPaddingRelative(px(12), px(4), px(12), 0) }
+        suggestBox = LinearLayout(this).apply { setPaddingRelative(px(12), px(4), px(12), px(2)) }
         root.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(suggestBox) })
         // Attached photo preview
         attachBox = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE; setPadding(px(16), px(6), px(16), 0) }
@@ -149,7 +186,9 @@ class ThreadActivity : SahlActivity() {
         bar.addView(iconButton(R.drawable.ic_note, 0, col(R.color.emerald), 42, 22) { showSnippets() },
             LinearLayout.LayoutParams(px(42), px(42)).apply { marginEnd = px(4); bottomMargin = px(6) })
         val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; background = round(col(R.color.tonal), 24f); setPaddingRelative(px(16), px(4), px(10), px(4))
+            orientation = LinearLayout.VERTICAL
+            background = round(col(R.color.tonal), 24f, col(R.color.line))
+            setPaddingRelative(px(16), px(4), px(10), px(4))
         }
         input = EditText(this).apply {
             hint = getString(R.string.type_message); background = null; typeface = font; textSize = 16f; maxLines = 6
@@ -159,16 +198,16 @@ class ThreadActivity : SahlActivity() {
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun afterTextChanged(s: android.text.Editable?) {
                     updateCounter()
-                    Drafts.save(this@ThreadActivity, thread, address, s?.toString() ?: "")
+                    scheduleDraftSave()
                 }
             })
         }
         box.addView(input)
-        val meta = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val meta = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, px(2)) }
         simChip = text("", 11f, col(R.color.emerald), true).apply {
-            background = round(col(R.color.card), 10f); setPadding(px(8), px(2), px(8), px(2)); visibility = View.GONE
+            background = round(col(R.color.card), 10f, col(R.color.line)); setPadding(px(8), px(2), px(8), px(2)); visibility = View.GONE
             setOnClickListener { nextSim() }
-        }
+        }.press(10f)
         counter = text("", 11f, col(R.color.sub))
         meta.addView(simChip); meta.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)); meta.addView(counter)
         box.addView(meta)
@@ -199,6 +238,71 @@ class ThreadActivity : SahlActivity() {
         sims = Sms.sims(this)
         subId = Sms.defaultSub()
         if (sims.size > 1) { simChip.visibility = View.VISIBLE; if (sims.none { it.subId == subId }) subId = sims[0].subId; showSim() }
+
+        // Resolve thread ID and contact metadata off the main thread.
+        val initialThread = thread
+        runBg({
+            val resolvedThread = if (initialThread == 0L && address.isNotBlank()) {
+                if (group) try { Telephony.Threads.getOrCreateThreadId(applicationContext, members.toSet()) } catch (_: Exception) { 0L }
+                else Sms.existingThreadFor(applicationContext, address)
+            } else initialThread
+            val info = if (group) null else Names.info(applicationContext, address)
+            val name = if (group) Sms.groupName(applicationContext, members, lookupContacts = true) else info?.name
+            val saved = group || (info?.saved == true)
+            Triple(resolvedThread, name, saved)
+        }) { (resolvedThread, name, saved) ->
+            val threadJustFound = thread == 0L && resolvedThread > 0L
+            if (threadJustFound) thread = resolvedThread
+            val savedChanged = isSavedContact != saved
+            resolvedName = name
+            isSavedContact = saved
+            headerTitleView?.text = name ?: address
+            updateHeaderSubtitle(name, saved)
+            if (threadJustFound && bodyExtra == null && input.text.isEmpty()) {
+                val draft = Drafts.get(this, thread, address)
+                if (draft.isNotEmpty()) {
+                    input.setText(draft)
+                    input.setSelection(draft.length)
+                }
+            }
+            if (threadJustFound) load()
+            else if (savedChanged && msgs.isNotEmpty()) adapter.notifyDataSetChanged()
+        }
+    }
+
+    private fun updateHeaderSubtitle(name: String?, saved: Boolean) {
+        when {
+            group -> {
+                subtitleView.text = getString(R.string.group_of, members.size)
+                subtitleView.visibility = View.VISIBLE
+            }
+            saved || address.any { it.isLetter() } -> {
+                subtitleView.visibility = View.GONE
+            }
+            else -> {
+                subtitleView.text = listOfNotNull(
+                    if (name != null) address else null,
+                    getString(R.string.not_in_contacts),
+                    Countries.of(address, Sahl.countryCode(this), rtl)
+                ).joinToString("  ·  ")
+                subtitleView.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun scheduleDraftSave() {
+        main.removeCallbacks(saveDraftRunnable)
+        main.postDelayed(saveDraftRunnable, DRAFT_DEBOUNCE_MS)
+    }
+
+    private fun saveDraftNow() {
+        main.removeCallbacks(saveDraftRunnable)
+        Drafts.save(this, thread, address, input.text.toString())
+    }
+
+    private fun clearDraftNow() {
+        main.removeCallbacks(saveDraftRunnable)
+        Drafts.clear(this, thread, address)
     }
 
     override fun onResume() {
@@ -210,7 +314,14 @@ class ThreadActivity : SahlActivity() {
     override fun onPause() {
         super.onPause()
         contentResolver.unregisterContentObserver(observer)
-        Drafts.save(this, thread, address, input.text.toString())
+        saveDraftNow()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        main.removeCallbacks(saveDraftRunnable)
+        main.removeCallbacks(reload)
+        main.removeCallbacks(clearHighlight)
     }
 
     @Suppress("DEPRECATION")
@@ -232,38 +343,79 @@ class ThreadActivity : SahlActivity() {
         counter.text = if (parts != null) "${parts[2]} / ${parts[0]}" else ""
     }
 
+    private data class ThreadLoadResult(
+        val all: List<Any>,
+        val memberNames: Map<String, String>,
+        val warn: String?,
+        val sugg: List<String>
+    )
+
+    private fun isAtBottom(): Boolean {
+        if (msgs.isEmpty() || list.count == 0) return true
+        if (list.lastVisiblePosition < list.count - 1) return false
+        val lastChild = list.getChildAt(list.childCount - 1) ?: return true
+        return lastChild.bottom <= list.height - list.paddingBottom + px(24)
+    }
+
     private fun load() {
-        if (thread == 0L) return
-        Thread {
-            Sms.markRead(this, thread); Notify.clear(this, thread)
-            val sms = try { Sms.messages(this, thread) } catch (e: Exception) { emptyList() }
-            val mms = try { Mms.inThread(this, thread) } catch (e: Exception) { emptyList() }
+        val tid = thread
+        if (tid == 0L) return
+        runBg({
+            val app = applicationContext
+            Sms.markRead(app, tid); Notify.clear(app, tid)
+            val sms = try { Sms.messages(app, tid) } catch (_: Exception) { emptyList() }
+            val mms = try { Mms.inThread(app, tid) } catch (_: Exception) { emptyList() }
             val all: List<Any> = (sms + mms).sortedBy { if (it is Msg) it.date else (it as MmsMsg).date }
-            val lastIn = sms.lastOrNull { !it.outgoing }
-            val known = group || Names.of(this, address).first != null
-            val warn = if (lastIn != null && !group) Assist.warning(this, address, lastIn.body, known) else null
-            val lastIsIncoming = all.lastOrNull().let { it is Msg && !it.outgoing }
-            val sugg = if (lastIsIncoming) Assist.suggestions(this, lastIn?.body) else emptyList()
-            runOnUiThread {
-                msgs = all; list.adapter = Bubbles(); renderScheduled()
-                warnBox.text = warn ?: ""; warnBox.visibility = if (warn != null) View.VISIBLE else View.GONE
-                suggestBox.removeAllViews()
-                if (input.text.isEmpty()) for (q in sugg) suggestBox.addView(text(q, 13f, col(R.color.emerald), true).apply {
-                    background = round(col(R.color.tonal), 16f); setPadding(px(14), px(7), px(14), px(7))
-                    setOnClickListener { input.setText(q); input.setSelection(q.length); suggestBox.removeAllViews() }
-                }.press(16f), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) })
-                if (highlightMsgId > 0L) {
-                    val idx = msgs.indexOfFirst { (it is Msg && it.id == highlightMsgId) || (it is MmsMsg && it.id == highlightMsgId) }
-                    if (idx >= 0) {
-                        highlightActive = true
-                        list.post { list.setSelection(idx) }
-                        main.removeCallbacks(clearHighlight)
-                        main.postDelayed(clearHighlight, 2200L)
+            val namesMap = HashMap<String, String>()
+            if (group) {
+                for (m in mms) {
+                    val from = m.from
+                    if (!m.outgoing && from != null && !namesMap.containsKey(from)) {
+                        namesMap[from] = Names.of(app, from).first ?: from
                     }
                 }
-                if (searchQuery.isNotBlank()) recomputeMatches(jumpToLatest = highlightMsgId <= 0L)
             }
-        }.start()
+            val lastIn = sms.lastOrNull { !it.outgoing }
+            val known = group || Names.of(app, address).first != null
+            val warn = if (lastIn != null && !group) Assist.warning(app, address, lastIn.body, known) else null
+            val lastIsIncoming = all.lastOrNull().let { it is Msg && !it.outgoing }
+            val sugg = if (lastIsIncoming) Assist.suggestions(app, lastIn?.body) else emptyList()
+            ThreadLoadResult(all, namesMap, warn, sugg)
+        }) { res ->
+            val wasAtBottom = isAtBottom()
+            msgs = res.all
+            memberNames = res.memberNames
+            adapter.notifyDataSetChanged()
+            renderScheduled()
+            warnBox.text = res.warn ?: ""; warnBox.visibility = if (res.warn != null) View.VISIBLE else View.GONE
+            suggestBox.removeAllViews()
+            if (input.text.isEmpty()) for (q in res.sugg) suggestBox.addView(text(q, 13f, col(R.color.emerald), true).apply {
+                background = round(col(R.color.tonal), 16f, col(R.color.line)); setPadding(px(14), px(7), px(14), px(7))
+                setOnClickListener { input.setText(q); input.setSelection(q.length); suggestBox.removeAllViews() }
+            }.press(16f), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) })
+
+            var jumped = false
+            if (highlightMsgId > 0L) {
+                val idx = msgs.indexOfFirst { (it is Msg && it.id == highlightMsgId) || (it is MmsMsg && it.id == highlightMsgId) }
+                if (idx >= 0) {
+                    highlightActive = true
+                    jumped = true
+                    scrollToBottomOnNextLoad = false
+                    adapter.notifyDataSetChanged()
+                    list.post { list.setSelection(idx) }
+                    main.removeCallbacks(clearHighlight)
+                    main.postDelayed(clearHighlight, 2200L)
+                }
+            }
+            if (searchQuery.isNotBlank()) {
+                recomputeMatches(jumpToLatest = highlightMsgId <= 0L)
+                jumped = true
+            }
+            if (!jumped && (scrollToBottomOnNextLoad || wasAtBottom) && msgs.isNotEmpty()) {
+                scrollToBottomOnNextLoad = false
+                list.post { if (msgs.isNotEmpty()) list.setSelection(msgs.lastIndex) }
+            }
+        }
     }
 
     private fun toggleSearch() {
@@ -282,7 +434,7 @@ class ThreadActivity : SahlActivity() {
         matchIndex = -1
         highlightActive = false
         searchCount.text = ""
-        list.invalidateViews()
+        adapter.notifyDataSetChanged()
     }
 
     private fun bodyOf(o: Any): String = if (o is Msg) o.body else (o as MmsMsg).text
@@ -293,14 +445,14 @@ class ThreadActivity : SahlActivity() {
             matchPositions = emptyList()
             matchIndex = -1
             searchCount.text = ""
-            list.invalidateViews()
+            adapter.notifyDataSetChanged()
             return
         }
         matchPositions = msgs.indices.filter { Norm.text(bodyOf(msgs[it])).contains(q) }
         if (matchPositions.isEmpty()) {
             matchIndex = -1
             searchCount.text = getString(R.string.no_matches)
-            list.invalidateViews()
+            adapter.notifyDataSetChanged()
             return
         }
         if (jumpToLatest || matchIndex !in matchPositions.indices) {
@@ -321,7 +473,7 @@ class ThreadActivity : SahlActivity() {
         searchCount.text = "${matchIndex + 1} / ${matchPositions.size}"
         highlightActive = true
         list.setSelection(pos)
-        list.invalidateViews()
+        adapter.notifyDataSetChanged()
         main.removeCallbacks(clearHighlight)
         main.postDelayed(clearHighlight, 2200L)
     }
@@ -349,8 +501,9 @@ class ThreadActivity : SahlActivity() {
         if (t.isBlank() && img == null) return
         if (!Sms.isDefault(this)) { toast(R.string.make_default); return }
         input.setText(""); clearImage()
-        Drafts.clear(this, thread, address)
+        clearDraftNow()
         Archive.unarchive(this, thread)
+        scrollToBottomOnNextLoad = true
         val sub = subId
         val job = Runnable {
             undoBar.visibility = View.GONE; pendingSend = null
@@ -387,7 +540,7 @@ class ThreadActivity : SahlActivity() {
                 val cal = java.util.Calendar.getInstance().apply { set(y, m, d, h, min, 0) }
                 if (cal.timeInMillis <= System.currentTimeMillis()) { toast(R.string.pick_future); return@TimePickerDialog }
                 Scheduled.add(this, address, t, cal.timeInMillis, subId)
-                input.setText(""); Drafts.clear(this, thread, address); renderScheduled(); toast(R.string.scheduled_ok)
+                input.setText(""); clearDraftNow(); renderScheduled(); toast(R.string.scheduled_ok)
             }, now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE), true).show()
         }, now.get(java.util.Calendar.YEAR), now.get(java.util.Calendar.MONTH), now.get(java.util.Calendar.DAY_OF_MONTH)).show()
     }
@@ -397,7 +550,9 @@ class ThreadActivity : SahlActivity() {
         if (group) return
         for (it in Scheduled.forThread(this, address)) {
             val row = LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL; background = round(col(R.color.tonal), 16f); setPadding(px(14), px(8), px(6), px(8))
+                gravity = Gravity.CENTER_VERTICAL
+                background = round(col(R.color.tonal), 16f, col(R.color.line))
+                setPadding(px(14), px(8), px(6), px(8))
             }
             row.addView(icon(R.drawable.ic_history, col(R.color.emerald), 18))
             row.addView(text(getString(R.string.scheduled_for, stampFull(it.at)) + "\n" + it.body, 13f).apply {
@@ -424,11 +579,15 @@ class ThreadActivity : SahlActivity() {
     private fun setImage(u: Uri) {
         image = u
         attachBox.removeAllViews(); attachBox.visibility = View.VISIBLE
-        val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; background = round(col(R.color.card), 12f) }
+        val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; background = round(col(R.color.card), 12f, col(R.color.line)) }
+        iv.tag = u.toString()
         attachBox.addView(iv, LinearLayout.LayoutParams(px(64), px(64)))
         attachBox.addView(text(getString(R.string.photo_attached), 13f, col(R.color.sub)).apply { setPaddingRelative(px(12), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
         attachBox.addView(iconButton(R.drawable.ic_close, 0, col(R.color.sub), 36, 18) { clearImage() })
-        Thread { val b = Images.load(this, u, 200); runOnUiThread { iv.setImageBitmap(b) } }.start()
+        val key = u.toString()
+        runBg({ Images.load(applicationContext, u, 200) }) { b ->
+            if (b != null && iv.tag == key) iv.setImageBitmap(b)
+        }
     }
 
     private fun clearImage() { image = null; attachBox.removeAllViews(); attachBox.visibility = View.GONE }
@@ -452,22 +611,57 @@ class ThreadActivity : SahlActivity() {
     }
 
     private fun addSnippetDialog(existing: Snippets.Snippet? = null) {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(18), px(10), px(18), px(4)) }
+        val d = Dialog(this)
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val etTitle = EditText(this).apply {
-            hint = getString(R.string.snippet_title_hint); typeface = font; setTextColor(col(R.color.text))
+            hint = getString(R.string.snippet_title_hint); typeface = font; textSize = 15.5f
+            setTextColor(col(R.color.text)); setHintTextColor(col(R.color.sub)); isSingleLine = true
+            background = round(col(R.color.tonal), 14f, col(R.color.line))
+            setPadding(px(14), px(11), px(14), px(11))
             if (existing != null) setText(existing.title)
         }
         val etBody = EditText(this).apply {
-            hint = getString(R.string.snippet_body_hint); typeface = font; setTextColor(col(R.color.text)); minLines = 2
+            hint = getString(R.string.snippet_body_hint); typeface = font; textSize = 15.5f
+            setTextColor(col(R.color.text)); setHintTextColor(col(R.color.sub)); minLines = 3
+            gravity = Gravity.TOP or Gravity.START
+            background = round(col(R.color.tonal), 14f, col(R.color.line))
+            setPadding(px(14), px(11), px(14), px(11))
             if (existing != null) setText(existing.body)
         }
-        box.addView(etTitle); box.addView(etBody)
-        AlertDialog.Builder(this).setTitle(R.string.add_snippet).setView(box)
-            .setPositiveButton(R.string.save) { _, _ ->
-                if (existing == null) Snippets.add(this, etTitle.text.toString(), etBody.text.toString())
-                else Snippets.update(this, existing.id, etTitle.text.toString(), etBody.text.toString())
+        val cardBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = round(col(R.color.card), 24f, col(R.color.line))
+            setPadding(px(22), px(20), px(22), px(18))
+            addView(text(getString(R.string.add_snippet), 18f, col(R.color.text), true).apply {
+                setPadding(0, 0, 0, px(14))
+            })
+            addView(etTitle, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(10) })
+            addView(etBody, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(16) })
+            val actions = LinearLayout(this@ThreadActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END
+                addView(
+                    pillButton(getString(R.string.cancel), PillStyle.OUTLINED) { d.dismiss() },
+                    LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(8) }
+                )
+                addView(pillButton(getString(R.string.save), PillStyle.PRIMARY) {
+                    if (existing == null) Snippets.add(this@ThreadActivity, etTitle.text.toString(), etBody.text.toString())
+                    else Snippets.update(this@ThreadActivity, existing.id, etTitle.text.toString(), etBody.text.toString())
+                    d.dismiss()
+                })
             }
-            .setNegativeButton(R.string.cancel, null).show()
+            addView(actions)
+        }
+        val outer = FrameLayout(this).apply {
+            setPadding(px(20), px(16), px(20), px(16))
+            addView(cardBox, FrameLayout.LayoutParams(-1, -2))
+        }
+        d.setContentView(outer)
+        d.window?.apply {
+            setBackgroundDrawable(ColorDrawable(0))
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.CENTER)
+        }
+        d.show()
     }
 
     private fun manageSnippetsDialog() {
@@ -478,69 +672,116 @@ class ThreadActivity : SahlActivity() {
     }
 
     private fun menu() {
-        val info = if (group) null else Names.info(this, address)
-        val archived = Archive.isArchived(this, thread)
-        val locked = ChatVault.isLockedThread(this, thread)
-        val blocked = Spam.isSpam(this, thread, address, "")
-        sheet(if (group) Sms.groupName(this, members) else info?.name ?: address, listOf(
-            Triple(R.drawable.ic_call, getString(R.string.call)) { Sahl.callVia(this, address) },
-            Triple(R.drawable.ic_person_add, getString(R.string.add_contact)) {
-                val i = Intent(Intent.ACTION_INSERT).setType(android.provider.ContactsContract.Contacts.CONTENT_TYPE)
-                    .putExtra(android.provider.ContactsContract.Intents.Insert.PHONE, address)
-                if (info?.name != null && !info.saved) i.putExtra(android.provider.ContactsContract.Intents.Insert.NAME, info.name)
-                try { packageManager.getPackageInfo("com.sahl.contacts", 0); i.setPackage("com.sahl.contacts") } catch (e: Exception) { }
-                try { startActivity(i) } catch (e: Exception) { }
-            },
-            Triple(R.drawable.ic_copy, getString(R.string.copy_number)) { copy(address) },
-            Triple(R.drawable.ic_star, getString(if (Prefs.pinned(this, thread)) R.string.unpin else R.string.pin)) { Prefs.togglePin(this, thread) },
-            Triple(R.drawable.ic_bell, getString(if (Prefs.muted(this, thread)) R.string.unmute else R.string.mute)) { Prefs.toggleMute(this, thread) },
-            Triple(R.drawable.ic_visibility_off, getString(if (Prefs.hiddenChat(this, thread)) R.string.show_previews else R.string.hide_previews)) {
-                Prefs.toggleHiddenChat(this, thread); toast(if (Prefs.hiddenChat(this, thread)) R.string.previews_hidden else R.string.previews_shown)
-            },
-            Triple(R.drawable.ic_history, getString(if (archived) R.string.unarchive else R.string.archive)) {
-                Archive.setArchived(this, listOf(thread), !archived)
-                toast(if (archived) R.string.unarchived_toast else R.string.archived_toast)
-                if (!archived) finish()
-            },
-            Triple(R.drawable.ic_lock, getString(if (locked) R.string.unlock_chat else R.string.lock_chat)) {
-                ChatVault.setLocked(this, listOf(thread), !locked)
-                toast(if (locked) R.string.unlocked_toast else R.string.locked_toast)
-                if (!locked) finish()
-            },
-            Triple(R.drawable.ic_block, getString(if (blocked) R.string.unblock else R.string.block_spam)) {
-                if (blocked) {
-                    Spam.unblock(this, thread, address)
-                    toast(R.string.unblocked_toast)
-                } else {
-                    Spam.block(this, thread, address)
-                    toast(R.string.blocked_moved_spam)
-                    finish()
+        if (menuLoading) return
+        menuLoading = true
+        runBg({
+            val app = applicationContext
+            val info = if (group) null else Names.info(app, address)
+            val title = if (group) Sms.groupName(app, members, lookupContacts = true) else info?.name ?: address
+            info to title
+        }) { (info, title) ->
+            menuLoading = false
+            val archived = Archive.isArchived(this, thread)
+            val locked = ChatVault.isLockedThread(this, thread)
+            val blocked = Spam.isSpam(this, thread, address, "")
+            sheet(title, listOf(
+                Triple(R.drawable.ic_call, getString(R.string.call)) { Sahl.callVia(this, address) },
+                Triple(R.drawable.ic_person_add, getString(R.string.add_contact)) {
+                    val i = Intent(Intent.ACTION_INSERT).setType(android.provider.ContactsContract.Contacts.CONTENT_TYPE)
+                        .putExtra(android.provider.ContactsContract.Intents.Insert.PHONE, address)
+                    if (info?.name != null && !info.saved) i.putExtra(android.provider.ContactsContract.Intents.Insert.NAME, info.name)
+                    try { packageManager.getPackageInfo("com.sahl.contacts", 0); i.setPackage("com.sahl.contacts") } catch (e: Exception) { }
+                    try { startActivity(i) } catch (e: Exception) { }
+                },
+                Triple(R.drawable.ic_copy, getString(R.string.copy_number)) { copy(address) },
+                Triple(R.drawable.ic_star, getString(if (Prefs.pinned(this, thread)) R.string.unpin else R.string.pin)) { Prefs.togglePin(this, thread) },
+                Triple(R.drawable.ic_bell, getString(if (Prefs.muted(this, thread)) R.string.unmute else R.string.mute)) { Prefs.toggleMute(this, thread) },
+                Triple(R.drawable.ic_visibility_off, getString(if (Prefs.hiddenChat(this, thread)) R.string.show_previews else R.string.hide_previews)) {
+                    Prefs.toggleHiddenChat(this, thread); toast(if (Prefs.hiddenChat(this, thread)) R.string.previews_hidden else R.string.previews_shown)
+                },
+                Triple(R.drawable.ic_history, getString(if (archived) R.string.unarchive else R.string.archive)) {
+                    Archive.setArchived(this, listOf(thread), !archived)
+                    toast(if (archived) R.string.unarchived_toast else R.string.archived_toast)
+                    if (!archived) finish()
+                },
+                Triple(R.drawable.ic_lock, getString(if (locked) R.string.unlock_chat else R.string.lock_chat)) {
+                    ChatVault.setLocked(this, listOf(thread), !locked)
+                    toast(if (locked) R.string.unlocked_toast else R.string.locked_toast)
+                    if (!locked) finish()
+                },
+                Triple(R.drawable.ic_block, getString(if (blocked) R.string.unblock else R.string.block_spam)) {
+                    if (blocked) {
+                        Spam.unblock(this, thread, address)
+                        toast(R.string.unblocked_toast)
+                    } else {
+                        Spam.block(this, thread, address)
+                        toast(R.string.blocked_moved_spam)
+                        finish()
+                    }
+                },
+                Triple(R.drawable.ic_delete, getString(R.string.delete_chat)) {
+                    sahlAlertDialog(
+                        title = getString(R.string.delete_chat),
+                        message = getString(R.string.delete_chat_q),
+                        positiveText = getString(R.string.delete),
+                        negativeText = getString(R.string.cancel),
+                        dangerPositive = true,
+                        onPositive = {
+                            runBg({ Sms.deleteThread(applicationContext, thread) }) { finish() }
+                        }
+                    )
                 }
-            },
-            Triple(R.drawable.ic_delete, getString(R.string.delete_chat)) {
-                AlertDialog.Builder(this).setMessage(R.string.delete_chat_q)
-                    .setPositiveButton(R.string.delete) { _, _ -> Thread { Sms.deleteThread(this, thread); runOnUiThread { finish() } }.start() }
-                    .setNegativeButton(R.string.cancel, null).show()
-            }
-        ))
+            ))
+        }
     }
 
     /** Shows the message with selectable text — pick any part and copy it. */
     private fun selectText(body: String) {
+        val d = Dialog(this)
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val tv = TextView(this).apply {
-            text = body; textSize = 17f; typeface = font; setTextColor(col(R.color.text)); setTextIsSelectable(true)
-            setPadding(px(22), px(16), px(22), px(8)); setLineSpacing(0f, 1.15f)
+            text = body; textSize = 16.5f; typeface = font; setTextColor(col(R.color.text)); setTextIsSelectable(true)
+            setPadding(px(14), px(12), px(14), px(12)); setLineSpacing(0f, 1.2f)
         }
-        val sv = ScrollView(this).apply { addView(tv) }
-        val d = AlertDialog.Builder(this).setTitle(R.string.select_text).setView(sv)
-            .setPositiveButton(R.string.copy_selected) { _, _ ->
-                val a = tv.selectionStart; val b = tv.selectionEnd
-                copy(if (a in 0 until b) body.substring(a, b) else body)
+        val sv = ScrollView(this).apply {
+            background = round(col(R.color.tonal), 14f, col(R.color.line))
+            addView(tv)
+        }
+        val cardBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = round(col(R.color.card), 24f, col(R.color.line))
+            setPadding(px(22), px(20), px(22), px(18))
+            addView(text(getString(R.string.select_text), 18f, col(R.color.text), true).apply {
+                setPadding(0, 0, 0, px(12))
+            })
+            addView(sv, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(16) })
+            val actions = LinearLayout(this@ThreadActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END
+                addView(
+                    pillButton(getString(R.string.cancel), PillStyle.OUTLINED) { d.dismiss() },
+                    LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(8) }
+                )
+                addView(pillButton(getString(R.string.copy_selected), PillStyle.PRIMARY) {
+                    val a = tv.selectionStart; val b = tv.selectionEnd
+                    copy(if (a in 0 until b) body.substring(a, b) else body)
+                    d.dismiss()
+                })
             }
-            .setNegativeButton(R.string.cancel, null).show()
+            addView(actions)
+        }
+        val outer = FrameLayout(this).apply {
+            setPadding(px(20), px(16), px(20), px(16))
+            addView(cardBox, FrameLayout.LayoutParams(-1, -2))
+        }
+        d.setContentView(outer)
+        d.window?.apply {
+            setBackgroundDrawable(ColorDrawable(0))
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.CENTER)
+        }
+        d.show()
         // Long-press a word to start selecting; drag the handles to adjust
         tv.post { tv.requestFocus() }
-        d.window?.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
     private fun copy(s: String) {
@@ -552,7 +793,7 @@ class ThreadActivity : SahlActivity() {
         val starred = Stars.isStarred(this, key)
         val items = mutableListOf<Triple<Int, String, () -> Unit>>(
             Triple(if (starred) R.drawable.ic_star_border else R.drawable.ic_star, getString(if (starred) R.string.unstar else R.string.star)) {
-                Stars.toggle(this, key, thread, address, m.body, m.date); list.invalidateViews()
+                Stars.toggle(this, key, thread, address, m.body, m.date); adapter.notifyDataSetChanged()
             },
             Triple(R.drawable.ic_copy, getString(R.string.copy)) { copy(m.body) },
             Triple(R.drawable.ic_edit, getString(R.string.select_text)) { selectText(m.body) },
@@ -563,7 +804,21 @@ class ThreadActivity : SahlActivity() {
         if (m.failed) items.add(0, Triple(R.drawable.ic_send, getString(R.string.retry)) {
             Thread { Sms.deleteMessage(this, m.id); Sms.send(this, address, m.body, subId); runOnUiThread { load() } }.start()
         })
-        items.add(Triple(R.drawable.ic_delete, getString(R.string.delete)) { Thread { Sms.deleteMessage(this, m.id); runOnUiThread { load() } }.start() })
+        items.add(Triple(R.drawable.ic_delete, getString(R.string.delete)) {
+            runBg({ Sms.deleteMessage(applicationContext, m.id) }) { load() }
+        })
+        sheet(null, items)
+    }
+
+    private fun mmsActions(m: MmsMsg) {
+        val items = mutableListOf<Triple<Int, String, () -> Unit>>()
+        if (m.text.isNotBlank()) {
+            items.add(Triple(R.drawable.ic_copy, getString(R.string.copy)) { copy(m.text) })
+            items.add(Triple(R.drawable.ic_edit, getString(R.string.select_text)) { selectText(m.text) })
+        }
+        items.add(Triple(R.drawable.ic_delete, getString(R.string.delete)) {
+            runBg({ Mms.delete(applicationContext, m.id) }) { load() }
+        })
         sheet(null, items)
     }
 
@@ -582,147 +837,427 @@ class ThreadActivity : SahlActivity() {
 
     private fun dateOf(o: Any) = if (o is Msg) o.date else (o as MmsMsg).date
 
-    /** Picture / group message bubble. */
-    private fun mmsBubble(p: Int, m: MmsMsg): View {
-        val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12), px(2), px(12), px(2)) }
-        if (p == 0 || day(dateOf(msgs[p - 1])) != day(m.date)) outer.addView(text(dayLabel(day(m.date)), 12f, col(R.color.sub), true).apply {
-            gravity = Gravity.CENTER; setPadding(0, px(12), 0, px(8)) }, LinearLayout.LayoutParams(-1, -2))
-        val mine = m.outgoing
-        if (group && !mine && m.from != null) outer.addView(text(Names.of(this, m.from).first ?: m.from, 12f, col(R.color.emerald), true).apply {
-            setPaddingRelative(px(8), px(4), 0, px(2)) })
-        val isHi = highlightActive && ((m.id == highlightMsgId) || (matchIndex in matchPositions.indices && matchPositions[matchIndex] == p))
-        val bubble = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = round(if (mine) col(R.color.emerald) else col(R.color.card), 18f, if (isHi) col(R.color.gold) else 0)
-            setPadding(px(6), px(6), px(6), px(6))
-            setOnLongClickListener {
-                val items = mutableListOf<Triple<Int, String, () -> Unit>>()
-                if (m.text.isNotBlank()) {
-                    items.add(Triple(R.drawable.ic_copy, getString(R.string.copy)) { copy(m.text) })
-                    items.add(Triple(R.drawable.ic_edit, getString(R.string.select_text)) { selectText(m.text) })
-                }
-                items.add(Triple(R.drawable.ic_delete, getString(R.string.delete)) { Thread { Mms.delete(this@ThreadActivity, m.id); runOnUiThread { load() } }.start() })
-                sheet(null, items)
-                true
+    private fun loadMmsImage(uri: Uri, iv: ImageView) {
+        val key = uri.toString()
+        iv.tag = key
+        val cached = mmsImageCache.get(key)
+        if (cached != null) {
+            iv.setImageBitmap(cached)
+            return
+        }
+        iv.setImageDrawable(null)
+        runBg({ Images.load(applicationContext, uri, 700) }) { bmp ->
+            if (bmp != null) {
+                mmsImageCache.put(key, bmp)
+                if (iv.tag == key) iv.setImageBitmap(bmp)
             }
         }
-        for (img in m.images) {
-            val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; clipToOutline = true; background = round(0x22000000, 14f); adjustViewBounds = true }
-            bubble.addView(iv, LinearLayout.LayoutParams(px(230), px(230)).apply { bottomMargin = px(4) })
-            val u = Uri.parse("content://mms/part/$img")
-            iv.setOnClickListener { try { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, "image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) } catch (e: Exception) { } }
-            Thread { val b = Images.load(this, u, 700); runOnUiThread { iv.setImageBitmap(b) } }.start()
-        }
-        val fg = if (mine) 0xFFFFFFFF.toInt() else col(R.color.text)
-        if (m.text.isNotBlank()) bubble.addView(text(highlightText(m.text), 16f, fg).apply {
-            autoLinkMask = if (!mine && !isSavedContact) Linkify.PHONE_NUMBERS else (Linkify.WEB_URLS or Linkify.PHONE_NUMBERS)
-            setPadding(px(8), px(4), px(8), 0)
-        })
-        val status = when (m.box) { Telephony.Mms.MESSAGE_BOX_FAILED -> getString(R.string.failed_tap); Telephony.Mms.MESSAGE_BOX_OUTBOX -> getString(R.string.sending); else -> "" }
-        bubble.addView(text(listOfNotNull(time(m.date), simLabel(m.subId), status.ifEmpty { null }).joinToString(" · "), 11f,
-            if (mine) 0xCCFFFFFF.toInt() else col(R.color.sub)).apply { gravity = Gravity.END; setPadding(px(8), px(3), px(8), px(2)) },
-            LinearLayout.LayoutParams(-1, -2))
-        val holder = LinearLayout(this).apply { gravity = if (mine) Gravity.END else Gravity.START }
-        holder.addView(bubble, LinearLayout.LayoutParams(-2, -2).apply { if (mine) marginStart = px(56) else marginEnd = px(56) })
-        outer.addView(holder, LinearLayout.LayoutParams(-1, -2))
-        return outer
     }
+
+    private class ChipSlot(
+        val root: LinearLayout,
+        val iconView: ImageView,
+        val labelView: TextView,
+        var action: (() -> Unit)? = null
+    )
+
+    private class WarnChipSlot(
+        val root: LinearLayout,
+        val labelView: TextView,
+        var action: (() -> Unit)? = null
+    )
+
+    private class SmsHolder(
+        val mine: Boolean,
+        val dateSep: TextView,
+        val bubble: LinearLayout,
+        val bubbleBg: GradientDrawable,
+        val bodyView: TextView,
+        val metaView: TextView,
+        val chipsScroll: HorizontalScrollView?,
+        val chipsRow: LinearLayout?,
+        val normalChips: MutableList<ChipSlot>,
+        val warnChips: MutableList<WarnChipSlot>,
+        var boundMsg: Msg? = null
+    )
+
+    private class MmsHolder(
+        val mine: Boolean,
+        val dateSep: TextView,
+        val senderView: TextView?,
+        val bubble: LinearLayout,
+        val bubbleBg: GradientDrawable,
+        val imagesBox: LinearLayout,
+        val imageViews: MutableList<ImageView>,
+        val bodyView: TextView,
+        val metaView: TextView,
+        var boundMms: MmsMsg? = null
+    )
 
     private inner class Bubbles : BaseAdapter() {
         override fun getCount() = msgs.size
         override fun getItem(p: Int) = msgs[p]
-        override fun getItemId(p: Int) = p.toLong()
+        override fun getItemId(p: Int): Long = when (val item = msgs[p]) {
+            is Msg -> item.id
+            is MmsMsg -> -item.id - 1L
+            else -> p.toLong()
+        }
+        override fun getViewTypeCount() = 4
+        override fun getItemViewType(p: Int): Int = when (val item = msgs[p]) {
+            is Msg -> if (item.outgoing) TYPE_SMS_OUT else TYPE_SMS_IN
+            is MmsMsg -> if (item.outgoing) TYPE_MMS_OUT else TYPE_MMS_IN
+            else -> TYPE_SMS_IN
+        }
+
         override fun getView(p: Int, cv: View?, parent: ViewGroup): View {
             val item = msgs[p]
-            if (item is MmsMsg) return mmsBubble(p, item)
-            val m = item as Msg
-            val outer = LinearLayout(this@ThreadActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12), px(2), px(12), px(2)) }
-            if (p == 0 || day(dateOf(msgs[p - 1])) != day(m.date)) outer.addView(text(dayLabel(day(m.date)), 12f, col(R.color.sub), true).apply {
+            val type = getItemViewType(p)
+            return if (item is MmsMsg) {
+                val mine = type == TYPE_MMS_OUT
+                val row = cv ?: createMmsView(mine)
+                bindMmsView(row.tag as MmsHolder, p, item)
+                row
+            } else {
+                val mine = type == TYPE_SMS_OUT
+                val row = cv ?: createSmsView(mine)
+                bindSmsView(row.tag as SmsHolder, p, item as Msg)
+                row
+            }
+        }
+
+        private fun createSmsView(mine: Boolean): View {
+            val outer = LinearLayout(this@ThreadActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(px(12), px(2), px(12), px(2))
+            }
+            val dateSep = text("", 12f, col(R.color.sub), true).apply {
                 gravity = Gravity.CENTER; setPadding(0, px(12), 0, px(8))
-            }, LinearLayout.LayoutParams(-1, -2))
-            val mine = m.outgoing
-            val r = 20f
-            val isHi = highlightActive && ((m.id == highlightMsgId) || (matchIndex in matchPositions.indices && matchPositions[matchIndex] == p))
+                visibility = View.GONE
+            }
+            outer.addView(dateSep, LinearLayout.LayoutParams(-1, -2))
+
+            val small = 6f * dp
+            val big = 20f * dp
+            val ltr = !rtl
+            val bubbleBg = GradientDrawable().apply {
+                cornerRadii = if (mine == ltr) floatArrayOf(big, big, big, big, small, small, big, big)
+                else floatArrayOf(big, big, big, big, big, big, small, small)
+            }
+            val bodyView = text("", 16f, if (mine) 0xFFFFFFFF.toInt() else col(R.color.text)).apply {
+                setTextIsSelectable(false)
+            }
+            val metaView = text("", 11f, if (mine) 0xCCFFFFFF.toInt() else col(R.color.sub)).apply {
+                gravity = Gravity.END; setPadding(0, px(3), 0, 0)
+            }
             val bubble = LinearLayout(this@ThreadActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    setColor(if (m.failed) col(R.color.danger) else if (mine) col(R.color.emerald) else col(R.color.card))
-                    if (isHi) setStroke(px(2), col(R.color.gold))
-                    val small = 6f * dp; val big = r * dp
-                    // Tail corner points toward the sender
-                    val ltr = !rtl
-                    cornerRadii = if (mine == ltr) floatArrayOf(big, big, big, big, small, small, big, big)
-                                  else floatArrayOf(big, big, big, big, big, big, small, small)
-                }
+                background = bubbleBg
                 setPadding(px(14), px(9), px(14), px(7))
-                setOnLongClickListener { msgActions(m); true }
+                addView(bodyView)
+                addView(metaView, LinearLayout.LayoutParams(-1, -2))
             }
-            val fg = if (mine || m.failed) 0xFFFFFFFF.toInt() else col(R.color.text)
-            bubble.addView(text(highlightText(m.body), 16f, fg).apply {
-                autoLinkMask = if (!mine && !isSavedContact) Linkify.PHONE_NUMBERS else (Linkify.WEB_URLS or Linkify.PHONE_NUMBERS or Linkify.EMAIL_ADDRESSES)
-                setLinkTextColor(if (mine) 0xFFFFFFFF.toInt() else col(R.color.emerald))
-                setTextIsSelectable(false)
-            })
-            val status = when { m.failed -> getString(R.string.failed_tap); m.pending -> getString(R.string.sending)
-                mine && m.delivered -> "✓✓"; mine -> "✓"; else -> "" }
-            val star = if (Stars.isStarred(this@ThreadActivity, "s:" + m.id)) "★ " else ""
-            bubble.addView(text(star + listOfNotNull(time(m.date), simLabel(m.subId), status.ifEmpty { null }).joinToString(" · "), 11f,
-                if (mine || m.failed) 0xCCFFFFFF.toInt() else col(R.color.sub)).apply { gravity = Gravity.END; setPadding(0, px(3), 0, 0) },
-                LinearLayout.LayoutParams(-1, -2))
-            if (m.failed) bubble.setOnClickListener { msgActions(m) }
-            val holder = LinearLayout(this@ThreadActivity).apply { gravity = if (mine) Gravity.END else Gravity.START }
-            holder.addView(bubble, LinearLayout.LayoutParams(-2, -2).apply {
-                if (mine) marginStart = px(56) else marginEnd = px(56)
-            })
-            outer.addView(holder, LinearLayout.LayoutParams(-1, -2))
-            // Smart actions right under the message: copy code, add to calendar, track parcel
+            val rowAlign = LinearLayout(this@ThreadActivity).apply {
+                gravity = if (mine) Gravity.END else Gravity.START
+                addView(bubble, LinearLayout.LayoutParams(-2, -2).apply {
+                    if (mine) marginStart = px(56) else marginEnd = px(56)
+                })
+            }
+            outer.addView(rowAlign, LinearLayout.LayoutParams(-1, -2))
+
+            var chipsScroll: HorizontalScrollView? = null
+            var chipsRow: LinearLayout? = null
             if (!mine) {
-                val acts = LinearLayout(this@ThreadActivity)
-                fun chip(icon: Int, label: String, go: () -> Unit) = acts.addView(LinearLayout(this@ThreadActivity).apply {
-                    gravity = Gravity.CENTER_VERTICAL; background = round(col(R.color.tonal), 14f); setPadding(px(10), px(6), px(12), px(6))
-                    addView(icon(icon, col(R.color.emerald), 16))
-                    addView(text(label, 13f, col(R.color.emerald), true).apply { setPaddingRelative(px(6), 0, 0, 0) })
-                    setOnClickListener { go() }
-                }.press(14f), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) })
-                Sms.otp(m.body)?.let { code -> chip(R.drawable.ic_copy, getString(R.string.copy_code, code)) { copy(code) } }
-                Assist.when_(m.body, m.date)?.let { at ->
-                    chip(R.drawable.ic_bell, getString(R.string.add_calendar)) {
-                        val title = (Names.of(this@ThreadActivity, address).first ?: address) + " — " + m.body.lineSequence().first().take(40)
-                        try { startActivity(Assist.calendarIntent(title, m.body, at)) } catch (e: Exception) { }
-                    }
+                chipsRow = LinearLayout(this@ThreadActivity)
+                chipsScroll = HorizontalScrollView(this@ThreadActivity).apply {
+                    isHorizontalScrollBarEnabled = false
+                    visibility = View.GONE
+                    addView(chipsRow)
                 }
-                Places.mapsUri(m.body)?.let { u ->
-                    chip(R.drawable.ic_send, getString(R.string.open_maps)) {
-                        try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (e: Exception) { }
-                    }
-                }
-                Assist.tracking(m.body)?.let { tr ->
-                    chip(R.drawable.ic_send, getString(R.string.track_x, tr.carrier)) {
-                        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(tr.url))) } catch (e: Exception) { }
-                    }
-                }
-                Assist.iban(m.body)?.let { ib ->
-                    chip(R.drawable.ic_copy, getString(R.string.copy_iban)) { copy(ib) }
-                }
-                Assist.referenceNumber(m.body)?.let { ref ->
-                    chip(R.drawable.ic_copy, getString(R.string.copy_ref, ref)) { copy(ref) }
-                }
-                if (!isSavedContact) {
-                    for (rawUrl in ScamDetector.extractUrls(m.body)) {
-                        val domain = ScamDetector.extractDomain(rawUrl)
-                        acts.addView(LinearLayout(this@ThreadActivity).apply {
-                            gravity = Gravity.CENTER_VERTICAL
-                            background = round(0xFFFFF3E0.toInt(), 14f, 0xFFD97706.toInt())
-                            setPadding(px(10), px(6), px(12), px(6))
-                            addView(text("⚠ " + getString(R.string.inspect_link_domain, domain), 13f, 0xFFB45309.toInt(), true))
-                            setOnClickListener { inspectExternalUrl(rawUrl, domain) }
-                        }.press(14f), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) })
-                    }
-                }
-                if (acts.childCount > 0) outer.addView(HorizontalScrollView(this@ThreadActivity).apply {
-                    isHorizontalScrollBarEnabled = false; addView(acts) }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(4) })
+                outer.addView(chipsScroll, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(4) })
             }
+
+            val holder = SmsHolder(
+                mine = mine,
+                dateSep = dateSep,
+                bubble = bubble,
+                bubbleBg = bubbleBg,
+                bodyView = bodyView,
+                metaView = metaView,
+                chipsScroll = chipsScroll,
+                chipsRow = chipsRow,
+                normalChips = ArrayList(),
+                warnChips = ArrayList()
+            )
+            bubble.setOnLongClickListener { holder.boundMsg?.let { msgActions(it) }; true }
+            bubble.setOnClickListener {
+                val bound = holder.boundMsg
+                if (bound != null && bound.failed) msgActions(bound)
+            }
+            outer.tag = holder
             return outer
+        }
+
+        private fun bindSmsView(h: SmsHolder, p: Int, m: Msg) {
+            h.boundMsg = m
+            val showDate = p == 0 || day(dateOf(msgs[p - 1])) != day(m.date)
+            if (showDate) {
+                h.dateSep.text = dayLabel(day(m.date))
+                h.dateSep.visibility = View.VISIBLE
+            } else {
+                h.dateSep.visibility = View.GONE
+            }
+
+            val mine = h.mine
+            val isHi = highlightActive && ((m.id == highlightMsgId) || (matchIndex in matchPositions.indices && matchPositions[matchIndex] == p))
+            h.bubbleBg.setColor(if (m.failed) col(R.color.danger) else if (mine) col(R.color.emerald) else col(R.color.card))
+            h.bubbleBg.setStroke(if (isHi) px(2) else 0, if (isHi) col(R.color.gold) else 0)
+
+            val fg = if (mine || m.failed) 0xFFFFFFFF.toInt() else col(R.color.text)
+            h.bodyView.setTextColor(fg)
+            h.bodyView.setLinkTextColor(if (mine || m.failed) 0xFFFFFFFF.toInt() else col(R.color.emerald))
+            h.bodyView.autoLinkMask = if (!mine && !isSavedContact) Linkify.PHONE_NUMBERS else (Linkify.WEB_URLS or Linkify.PHONE_NUMBERS or Linkify.EMAIL_ADDRESSES)
+            h.bodyView.text = highlightText(m.body)
+
+            val status = when {
+                m.failed -> getString(R.string.failed_tap)
+                m.pending -> getString(R.string.sending)
+                mine && m.delivered -> "✓✓"
+                mine -> "✓"
+                else -> ""
+            }
+            val star = if (Stars.isStarred(this@ThreadActivity, "s:" + m.id)) "★ " else ""
+            h.metaView.setTextColor(if (mine || m.failed) 0xCCFFFFFF.toInt() else col(R.color.sub))
+            h.metaView.text = star + listOfNotNull(time(m.date), simLabel(m.subId), status.ifEmpty { null }).joinToString(" · ")
+            h.bubble.isClickable = m.failed
+
+            if (!mine && h.chipsRow != null && h.chipsScroll != null) {
+                bindSmartChips(h, m)
+            }
+        }
+
+        private fun acquireNormalChip(h: SmsHolder, idx: Int): ChipSlot {
+            if (idx < h.normalChips.size) return h.normalChips[idx]
+            val iv = icon(R.drawable.ic_copy, col(R.color.emerald), 16)
+            val tv = text("", 13f, col(R.color.emerald), true).apply { setPaddingRelative(px(6), 0, 0, 0) }
+            val slot = ChipSlot(
+                root = LinearLayout(this@ThreadActivity).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = round(col(R.color.tonal), 14f, col(R.color.line))
+                    setPadding(px(10), px(6), px(12), px(6))
+                    addView(iv)
+                    addView(tv)
+                }.press(14f),
+                iconView = iv,
+                labelView = tv
+            )
+            slot.root.setOnClickListener { slot.action?.invoke() }
+            h.normalChips.add(slot)
+            h.chipsRow?.addView(slot.root, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) })
+            return slot
+        }
+
+        private fun acquireWarnChip(h: SmsHolder, idx: Int): WarnChipSlot {
+            if (idx < h.warnChips.size) return h.warnChips[idx]
+            val tv = text("", 13f, col(R.color.warn_fg), true)
+            val slot = WarnChipSlot(
+                root = LinearLayout(this@ThreadActivity).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = round(col(R.color.warn_bg), 14f, col(R.color.warn_fg))
+                    setPadding(px(10), px(6), px(12), px(6))
+                    addView(tv)
+                }.press(14f),
+                labelView = tv
+            )
+            slot.root.setOnClickListener { slot.action?.invoke() }
+            h.warnChips.add(slot)
+            h.chipsRow?.addView(slot.root, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) })
+            return slot
+        }
+
+        private fun bindSmartChips(h: SmsHolder, m: Msg) {
+            var nIdx = 0
+            var wIdx = 0
+            fun putChip(iconRes: Int, label: String, go: () -> Unit) {
+                val slot = acquireNormalChip(h, nIdx++)
+                slot.iconView.setImageResource(iconRes)
+                slot.labelView.text = label
+                slot.action = go
+                slot.root.visibility = View.VISIBLE
+            }
+
+            Sms.otp(m.body)?.let { code ->
+                putChip(R.drawable.ic_copy, getString(R.string.copy_code, code)) { copy(code) }
+            }
+            Assist.when_(m.body, m.date)?.let { at ->
+                putChip(R.drawable.ic_bell, getString(R.string.add_calendar)) {
+                    val title = (resolvedName ?: address) + " — " + m.body.lineSequence().first().take(40)
+                    try { startActivity(Assist.calendarIntent(title, m.body, at)) } catch (_: Exception) { }
+                }
+            }
+            Places.mapsUri(m.body)?.let { u ->
+                putChip(R.drawable.ic_send, getString(R.string.open_maps)) {
+                    try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) { }
+                }
+            }
+            Assist.tracking(m.body)?.let { tr ->
+                putChip(R.drawable.ic_send, getString(R.string.track_x, tr.carrier)) {
+                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(tr.url))) } catch (_: Exception) { }
+                }
+            }
+            Assist.iban(m.body)?.let { ib ->
+                putChip(R.drawable.ic_copy, getString(R.string.copy_iban)) { copy(ib) }
+            }
+            Assist.referenceNumber(m.body)?.let { ref ->
+                putChip(R.drawable.ic_copy, getString(R.string.copy_ref, ref)) { copy(ref) }
+            }
+            if (!isSavedContact) {
+                for (rawUrl in ScamDetector.extractUrls(m.body)) {
+                    val domain = ScamDetector.extractDomain(rawUrl)
+                    val slot = acquireWarnChip(h, wIdx++)
+                    slot.labelView.text = "⚠ " + getString(R.string.inspect_link_domain, domain)
+                    slot.action = { inspectExternalUrl(rawUrl, domain) }
+                    slot.root.visibility = View.VISIBLE
+                }
+            }
+            for (i in nIdx until h.normalChips.size) {
+                h.normalChips[i].action = null
+                h.normalChips[i].root.visibility = View.GONE
+            }
+            for (i in wIdx until h.warnChips.size) {
+                h.warnChips[i].action = null
+                h.warnChips[i].root.visibility = View.GONE
+            }
+            h.chipsScroll?.visibility = if (nIdx + wIdx > 0) View.VISIBLE else View.GONE
+        }
+
+        private fun createMmsView(mine: Boolean): View {
+            val outer = LinearLayout(this@ThreadActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(px(12), px(2), px(12), px(2))
+            }
+            val dateSep = text("", 12f, col(R.color.sub), true).apply {
+                gravity = Gravity.CENTER; setPadding(0, px(12), 0, px(8))
+                visibility = View.GONE
+            }
+            outer.addView(dateSep, LinearLayout.LayoutParams(-1, -2))
+
+            val senderView = if (!mine) {
+                text("", 12f, col(R.color.emerald), true).apply {
+                    setPaddingRelative(px(8), px(4), 0, px(2))
+                    visibility = View.GONE
+                }.also { outer.addView(it) }
+            } else null
+
+            val bubbleBg = round(if (mine) col(R.color.emerald) else col(R.color.card), 18f)
+            val imagesBox = LinearLayout(this@ThreadActivity).apply { orientation = LinearLayout.VERTICAL }
+            val bodyView = text("", 16f, if (mine) 0xFFFFFFFF.toInt() else col(R.color.text)).apply {
+                setPadding(px(8), px(4), px(8), 0)
+                visibility = View.GONE
+            }
+            val metaView = text("", 11f, if (mine) 0xCCFFFFFF.toInt() else col(R.color.sub)).apply {
+                gravity = Gravity.END; setPadding(px(8), px(3), px(8), px(2))
+            }
+            val bubble = LinearLayout(this@ThreadActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = bubbleBg
+                setPadding(px(6), px(6), px(6), px(6))
+                addView(imagesBox)
+                addView(bodyView)
+                addView(metaView, LinearLayout.LayoutParams(-1, -2))
+            }
+            val rowAlign = LinearLayout(this@ThreadActivity).apply {
+                gravity = if (mine) Gravity.END else Gravity.START
+                addView(bubble, LinearLayout.LayoutParams(-2, -2).apply {
+                    if (mine) marginStart = px(56) else marginEnd = px(56)
+                })
+            }
+            outer.addView(rowAlign, LinearLayout.LayoutParams(-1, -2))
+
+            val holder = MmsHolder(
+                mine = mine,
+                dateSep = dateSep,
+                senderView = senderView,
+                bubble = bubble,
+                bubbleBg = bubbleBg,
+                imagesBox = imagesBox,
+                imageViews = ArrayList(),
+                bodyView = bodyView,
+                metaView = metaView
+            )
+            bubble.setOnLongClickListener { holder.boundMms?.let { mmsActions(it) }; true }
+            outer.tag = holder
+            return outer
+        }
+
+        private fun bindMmsView(h: MmsHolder, p: Int, m: MmsMsg) {
+            h.boundMms = m
+            val showDate = p == 0 || day(dateOf(msgs[p - 1])) != day(m.date)
+            if (showDate) {
+                h.dateSep.text = dayLabel(day(m.date))
+                h.dateSep.visibility = View.VISIBLE
+            } else {
+                h.dateSep.visibility = View.GONE
+            }
+
+            val mine = h.mine
+            if (h.senderView != null) {
+                if (group && !mine && m.from != null) {
+                    h.senderView.text = memberNames[m.from] ?: Names.cached(m.from).first ?: m.from
+                    h.senderView.visibility = View.VISIBLE
+                } else {
+                    h.senderView.visibility = View.GONE
+                }
+            }
+
+            val isHi = highlightActive && ((m.id == highlightMsgId) || (matchIndex in matchPositions.indices && matchPositions[matchIndex] == p))
+            h.bubbleBg.setColor(if (mine) col(R.color.emerald) else col(R.color.card))
+            h.bubbleBg.setStroke(if (isHi) px(2) else 0, if (isHi) col(R.color.gold) else 0)
+
+            for (i in m.images.indices) {
+                val iv = if (i < h.imageViews.size) {
+                    h.imageViews[i]
+                } else {
+                    ImageView(this@ThreadActivity).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        clipToOutline = true
+                        background = round(0x22000000, 14f)
+                        adjustViewBounds = true
+                    }.also { created ->
+                        h.imageViews.add(created)
+                        h.imagesBox.addView(created, LinearLayout.LayoutParams(px(230), px(230)).apply { bottomMargin = px(4) })
+                    }
+                }
+                val u = Uri.parse("content://mms/part/${m.images[i]}")
+                iv.visibility = View.VISIBLE
+                iv.setOnClickListener {
+                    try { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, "image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) } catch (_: Exception) { }
+                }
+                loadMmsImage(u, iv)
+            }
+            for (i in m.images.size until h.imageViews.size) {
+                val iv = h.imageViews[i]
+                iv.visibility = View.GONE
+                iv.tag = null
+                iv.setImageDrawable(null)
+                iv.setOnClickListener(null)
+            }
+
+            if (m.text.isNotBlank()) {
+                h.bodyView.setTextColor(if (mine) 0xFFFFFFFF.toInt() else col(R.color.text))
+                h.bodyView.setLinkTextColor(if (mine) 0xFFFFFFFF.toInt() else col(R.color.emerald))
+                h.bodyView.autoLinkMask = if (!mine && !isSavedContact) Linkify.PHONE_NUMBERS else (Linkify.WEB_URLS or Linkify.PHONE_NUMBERS)
+                h.bodyView.text = highlightText(m.text)
+                h.bodyView.visibility = View.VISIBLE
+            } else {
+                h.bodyView.visibility = View.GONE
+            }
+
+            val status = when (m.box) {
+                Telephony.Mms.MESSAGE_BOX_FAILED -> getString(R.string.failed_tap)
+                Telephony.Mms.MESSAGE_BOX_OUTBOX -> getString(R.string.sending)
+                else -> ""
+            }
+            h.metaView.text = listOfNotNull(time(m.date), simLabel(m.subId), status.ifEmpty { null }).joinToString(" · ")
         }
     }
 
@@ -734,14 +1269,16 @@ class ThreadActivity : SahlActivity() {
         try {
             startActivity(guardIntent)
         } catch (_: Exception) {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.unknown_link_title)
-                .setMessage(getString(R.string.unknown_link_body, domain, rawUrl))
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.open_anyway) { _, _ ->
+            sahlAlertDialog(
+                title = getString(R.string.unknown_link_title),
+                message = getString(R.string.unknown_link_body, domain, rawUrl),
+                positiveText = getString(R.string.open_anyway),
+                negativeText = getString(R.string.cancel),
+                dangerPositive = true,
+                onPositive = {
                     try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl))) } catch (_: Exception) {}
                 }
-                .show()
+            )
         }
     }
 }
