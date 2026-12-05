@@ -14,7 +14,17 @@ import android.widget.TextView
 import android.widget.Toast
 
 class SettingsActivity : SahlActivity() {
+    companion object {
+        private const val REQ_EXPORT_SETTINGS = 62
+        private const val REQ_IMPORT_SETTINGS = 63
+    }
+
     private lateinit var body: LinearLayout
+    private var defaultSmsStatusView: TextView? = null
+    private var setupBadge: TextView? = null
+    private var setupDialog: MessagesSetupHealth.SetupDialogHandle? = null
+    private var askedNotifPerm = false
+    private var askedCorePerms = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,20 +54,38 @@ class SettingsActivity : SahlActivity() {
         )
         general.addView(divider())
         val isDef = Sms.isDefault(this)
+        val defStatus = text(
+            getString(if (isDef) R.string.is_default else R.string.make_default),
+            13f,
+            col(if (isDef) R.color.emerald else R.color.warn_fg),
+            isDef
+        ).apply { setPadding(0, px(3), 0, 0) }
+        defaultSmsStatusView = defStatus
         val defRow = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(px(4), px(10), px(4), px(6))
+            setPadding(px(4), px(10), px(4), px(8))
             addView(text(getString(R.string.default_sms), 15f, col(R.color.text)))
-            addView(
-                text(
-                    getString(if (isDef) R.string.is_default else R.string.make_default),
-                    13f,
-                    col(if (isDef) R.color.emerald else R.color.warn_fg),
-                    isDef
-                ).apply { setPadding(0, px(3), 0, 0) }
-            )
+            addView(defStatus)
         }
         general.addView(defRow)
+        general.addView(divider())
+        val (setupRow, sBadge) = pickerRow(
+            if (ar) "الإعداد والأذونات" else "Setup & Permissions",
+            ""
+        ) {
+            setupDialog?.dismiss()
+            setupDialog = MessagesSetupHealth.showSetupDialog(
+                activity = this,
+                ar = ar,
+                askedNotifPerm = { askedNotifPerm },
+                markAskedNotifPerm = { askedNotifPerm = true },
+                askedCorePerms = { askedCorePerms },
+                markAskedCorePerms = { askedCorePerms = true }
+            )
+        }
+        setupBadge = sBadge
+        general.addView(setupRow)
+        refreshSetupHealth()
 
         // 2. Messaging & Privacy
         val messaging = sectionCard(if (ar) "الرسائل والخصوصية" else "Messaging & Privacy")
@@ -176,6 +204,46 @@ class SettingsActivity : SahlActivity() {
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(12) }
         )
         backupUpdates.addView(divider())
+        backupUpdates.addView(text(if (ar) "إعدادات التطبيق والقواعد (JSON)" else "App Settings & Rules (JSON)", 14f, col(R.color.text), true).apply {
+            setPadding(px(4), px(10), px(4), px(2))
+        })
+        backupUpdates.addView(
+            text(
+                if (ar) "نسخ احتياطي واستعادة التثبيت والكتم والأرشفة وقواعد البريد المزعج والمقتطفات والإعدادات"
+                else "Export or restore pins, mute, archive, spam rules, snippets, starred items & app settings",
+                12.5f,
+                col(R.color.sub)
+            ).apply { setPadding(px(4), 0, px(4), px(10)) }
+        )
+        backupUpdates.addView(
+            pillButton(if (ar) "تصدير إعدادات التطبيق والقواعد (JSON)" else "Export App Settings & Rules (JSON)", PillStyle.TONAL) {
+                try {
+                    startActivityForResult(
+                        Intent(Intent.ACTION_CREATE_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("application/json")
+                            .putExtra(Intent.EXTRA_TITLE, MessagesBackup.DEFAULT_FILE_NAME),
+                        REQ_EXPORT_SETTINGS
+                    )
+                } catch (_: Exception) { }
+            },
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8) }
+        )
+        backupUpdates.addView(
+            pillButton(if (ar) "استيراد إعدادات التطبيق والقواعد (JSON)" else "Import App Settings & Rules (JSON)", PillStyle.OUTLINED) {
+                try {
+                    startActivityForResult(
+                        Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("*/*")
+                            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "*/*")),
+                        REQ_IMPORT_SETTINGS
+                    )
+                } catch (_: Exception) { }
+            },
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(12) }
+        )
+        backupUpdates.addView(divider())
         val verRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -196,28 +264,159 @@ class SettingsActivity : SahlActivity() {
         union.addView(SahlUnionApps.strip(this))
     }
 
+    override fun onResume() {
+        super.onResume()
+        refreshSetupHealth()
+    }
+
+    override fun onDestroy() {
+        setupDialog?.dismiss()
+        setupDialog = null
+        super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        refreshSetupHealth()
+    }
+
+    private fun refreshSetupHealth() {
+        val ar = resources.configuration.locales[0].language == "ar"
+        val isDef = Sms.isDefault(this)
+        defaultSmsStatusView?.apply {
+            text = getString(if (isDef) R.string.is_default else R.string.make_default)
+            setTextColor(col(if (isDef) R.color.emerald else R.color.warn_fg))
+        }
+        val (ready, total) = MessagesSetupHealth.summary(this)
+        val allReady = ready == total
+        setupBadge?.apply {
+            text = if (allReady) {
+                if (ar) "جاهز $ready/$total" else "$ready/$total Ready"
+            } else {
+                if (ar) "يحتاج إعداد $ready/$total" else "$ready/$total Needs setup"
+            }
+            setTextColor(col(if (allReady) R.color.ok else R.color.warn_fg))
+            background = round(
+                col(if (allReady) R.color.tonal else R.color.warn_bg),
+                14f,
+                col(if (allReady) R.color.line else R.color.warn_fg)
+            )
+        }
+        setupDialog?.refresh()
+    }
+
     @Deprecated("Activity result")
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
+        if (req == MessagesSetupHealth.REQ_ROLE_SMS) {
+            refreshSetupHealth()
+            return
+        }
         val uri = data?.data ?: return
         if (res != RESULT_OK) return
-        if (req == 61 && !Sms.isDefault(this)) { toast(R.string.make_default); return }
-        runBg(
-            work = {
-                try {
-                    if (req == 60) contentResolver.openOutputStream(uri)?.use { Backup.export(this, it) } ?: 0
-                    else contentResolver.openInputStream(uri)?.use { Backup.import(this, it) } ?: 0
-                } catch (_: Exception) { -1 }
-            },
-            onUi = { n ->
-                Toast.makeText(
-                    this,
-                    if (n < 0) getString(R.string.backup_failed)
-                    else getString(if (req == 60) R.string.backup_done else R.string.restore_done, n),
-                    Toast.LENGTH_LONG
-                ).show()
+        val ar = resources.configuration.locales[0].language == "ar"
+        when (req) {
+            REQ_EXPORT_SETTINGS -> {
+                runBg(
+                    work = {
+                        try {
+                            val prefs = Sahl.prefs(this)
+                            val json = MessagesBackup.exportPrefs(prefs)
+                            val count = MessagesBackup.parse(json).size
+                            val ok = contentResolver.openOutputStream(uri)?.use {
+                                it.write(json.toByteArray(Charsets.UTF_8))
+                                true
+                            } ?: false
+                            if (ok) count else -1
+                        } catch (_: Exception) { -1 }
+                    },
+                    onUi = { n ->
+                        val msg = when {
+                            n < 0 -> getString(R.string.backup_failed)
+                            ar -> "تم تصدير $n من الإعدادات والقواعد"
+                            else -> "Exported $n app settings & rules"
+                        }
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    }
+                )
             }
-        )
+            REQ_IMPORT_SETTINGS -> {
+                runBg(
+                    work = {
+                        try {
+                            val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                                ?: return@runBg null
+                            val parsed = MessagesBackup.parse(raw)
+                            raw to parsed.size
+                        } catch (_: Exception) { null }
+                    },
+                    onUi = { preview ->
+                        if (preview == null) {
+                            Toast.makeText(
+                                this,
+                                if (ar) "ملف النسخة الاحتياطية غير صالح أو غير متوافق" else "Invalid or incompatible settings backup file",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            return@runBg
+                        }
+                        val (rawJson, count) = preview
+                        sahlAlertDialog(
+                            title = if (ar) "استيراد الإعدادات والقواعد؟" else "Import App Settings & Rules?",
+                            message = if (ar) "سيتم استعادة $count من الإعدادات والقواعد من هذا الملف واستبدال الإعدادات الحالية."
+                            else "Restore $count settings & rules from this backup? Existing app settings and rules will be replaced.",
+                            positiveText = if (ar) "استعادة" else "Restore",
+                            negativeText = getString(R.string.cancel),
+                            onPositive = {
+                                val prevLang = Sahl.prefs(this).getString("lang", "system")
+                                val prevTheme = Sahl.prefs(this).getString("theme", "system")
+                                runBg(
+                                    work = { MessagesBackup.importIntoPrefs(Sahl.prefs(this), rawJson) },
+                                    onUi = { result ->
+                                        result.onSuccess { restored ->
+                                            Toast.makeText(
+                                                this,
+                                                if (ar) "تمت استعادة $restored من الإعدادات والقواعد"
+                                                else "Restored $restored app settings & rules",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                            val newLang = Sahl.prefs(this).getString("lang", "system")
+                                            val newTheme = Sahl.prefs(this).getString("theme", "system")
+                                            if (newLang != prevLang || newTheme != prevTheme) {
+                                                finishAffinity()
+                                                startActivity(Intent(this, MainActivity::class.java))
+                                            } else {
+                                                recreate()
+                                            }
+                                        }.onFailure {
+                                            Toast.makeText(this, getString(R.string.backup_failed), Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                )
+                            }
+                        )
+                    }
+                )
+            }
+            60, 61 -> {
+                if (req == 61 && !Sms.isDefault(this)) { toast(R.string.make_default); return }
+                runBg(
+                    work = {
+                        try {
+                            if (req == 60) contentResolver.openOutputStream(uri)?.use { Backup.export(this, it) } ?: 0
+                            else contentResolver.openInputStream(uri)?.use { Backup.import(this, it) } ?: 0
+                        } catch (_: Exception) { -1 }
+                    },
+                    onUi = { n ->
+                        Toast.makeText(
+                            this,
+                            if (n < 0) getString(R.string.backup_failed)
+                            else getString(if (req == 60) R.string.backup_done else R.string.restore_done, n),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                )
+            }
+        }
     }
 
     private fun sectionCard(title: String, first: Boolean = false): LinearLayout {
