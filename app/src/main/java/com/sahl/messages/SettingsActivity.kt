@@ -249,7 +249,7 @@ class SettingsActivity : SahlActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(px(4), px(10), px(4), px(8))
             addView(text(getString(R.string.version, BuildConfig.VERSION_NAME), 14f, col(R.color.sub)), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(text("۞", 15f, col(R.color.gold), true))
+            addView(View(this@SettingsActivity).apply { background = oval(col(R.color.gold)) }, LinearLayout.LayoutParams(px(7), px(7)))
         }
         backupUpdates.addView(verRow)
         lateinit var updateBtn: TextView

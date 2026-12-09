@@ -53,7 +53,7 @@
     <string name="install">تثبيت</string>
     <string name="later">لاحقًا</string>
     <string name="version">الإصدار %1$s</string>
-    <string name="union">تطبيقات سهل</string>
+    <string name="union">اتحاد سهل</string>
     <string name="union_desc">الأسماء من سهل لجهات الاتصال، والمكالمات عبر سهل للهاتف، وحارس المكالمات يُسكت المرسلين المحظورين.</string>
     <string name="photo">📷 صورة</string>
     <string name="group_of">مجموعة · %1$d أشخاص</string>
@@ -182,4 +182,19 @@
     <string name="unknown_link_title">رابط من مرسل غير محفوظ</string>
     <string name="unknown_link_body">النطاق: %1$s\n\nالرابط الكامل:\n%2$s\n\nتأكد من ثقتك بالمرسل قبل الفتح.</string>
     <string name="open_anyway">فتح على أي حال</string>
+    <string name="union_short_phone">الهاتف</string>
+    <string name="union_short_contacts">الجهات</string>
+    <string name="union_short_messages">الرسائل</string>
+    <string name="union_short_camera">الكاميرا</string>
+    <string name="union_short_gallery">المعرض</string>
+    <string name="union_short_adhan">الأذان</string>
+    <string name="union_short_tasks">المهام</string>
+    <string name="union_short_voice">الصوت</string>
+    <string name="union_short_tools">الأدوات</string>
+    <string name="union_short_pdf">المستندات</string>
+    <string name="union_short_files">الملفات</string>
+    <string name="union_short_home">الرئيسية</string>
+    <string name="union_short_qibla">القبلة</string>
+    <string name="union_short_sync">المزامنة</string>
+    <string name="union_empty">لا توجد تطبيقات سهل أخرى مثبتة</string>
 </resources>
