@@ -5,6 +5,7 @@
     <permission android:name="com.sahl.permission.UNION" android:label="@string/union" android:protectionLevel="signature" />
     <uses-permission android:name="com.sahl.permission.UNION" />
 
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
@@ -24,7 +25,6 @@
         <package android:name="com.sahl.home" />
         <package android:name="com.aly.sahlpdf" />
         <package android:name="com.sahl.pdf" />
-        <package android:name="com.sahl.home" />
         <package android:name="com.aly.trueqibla" />
         <package android:name="com.aly.sahlsync" />
         <package android:name="com.sahl.adhan" />
