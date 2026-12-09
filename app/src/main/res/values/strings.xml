@@ -53,7 +53,7 @@
     <string name="install">Install</string>
     <string name="later">Later</string>
     <string name="version">Version %1$s</string>
-    <string name="union">Sahl apps</string>
+    <string name="union">Sahl Union</string>
     <string name="union_desc">Names come from Sahl Contacts, calls go through Sahl Phone, and Call Guard keeps blocked senders quiet.</string>
     <string name="photo">📷 Photo</string>
     <string name="group_of">Group · %1$d people</string>
@@ -182,4 +182,19 @@
     <string name="unknown_link_title">Link from unknown sender</string>
     <string name="unknown_link_body">Domain: %1$s\n\nFull URL:\n%2$s\n\nMake sure you trust this sender before opening.</string>
     <string name="open_anyway">Open anyway</string>
+    <string name="union_short_phone">Phone</string>
+    <string name="union_short_contacts">Contacts</string>
+    <string name="union_short_messages">Messages</string>
+    <string name="union_short_camera">Camera</string>
+    <string name="union_short_gallery">Gallery</string>
+    <string name="union_short_adhan">Adhan</string>
+    <string name="union_short_tasks">Tasks</string>
+    <string name="union_short_voice">Voice</string>
+    <string name="union_short_tools">Tools</string>
+    <string name="union_short_pdf">PDF</string>
+    <string name="union_short_files">Files</string>
+    <string name="union_short_home">Home</string>
+    <string name="union_short_qibla">Qibla</string>
+    <string name="union_short_sync">Sync</string>
+    <string name="union_empty">No other Sahl apps installed</string>
 </resources>

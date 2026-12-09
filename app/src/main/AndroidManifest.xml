@@ -5,6 +5,8 @@
     <permission android:name="com.sahl.permission.UNION" android:label="@string/union" android:protectionLevel="signature" />
     <uses-permission android:name="com.sahl.permission.UNION" />
 
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
@@ -16,10 +18,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <queries>
+        <intent><action android:name="com.sahl.action.UNION_APP" /></intent>
+        <package android:name="com.sahl.tasks" />
+        <package android:name="com.sahl.voice" />
+        <package android:name="com.sahl.qibla" />
+        <package android:name="com.sahl.sync" />
         <package android:name="com.sahl.home" />
         <package android:name="com.aly.sahlpdf" />
         <package android:name="com.sahl.pdf" />
-        <package android:name="com.sahl.home" />
         <package android:name="com.aly.trueqibla" />
         <package android:name="com.aly.sahlsync" />
         <package android:name="com.sahl.adhan" />
@@ -50,6 +56,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.APP_MESSAGING" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="com.sahl.action.UNION_APP" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data android:name="com.sahl.union.short_label" android:resource="@string/union_short_messages" />
+            <meta-data android:name="com.sahl.union.order" android:value="30" />
         </activity>
 
         <activity android:name=".ThreadActivity" android:exported="true" android:windowSoftInputMode="adjustResize"
