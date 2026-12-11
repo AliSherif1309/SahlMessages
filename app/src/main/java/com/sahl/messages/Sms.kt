@@ -531,14 +531,9 @@ object Notify {
         val name = Names.of(c, address).first ?: address
         val open = PendingIntent.getActivity(c, id, Intent(c, ThreadActivity::class.java).putExtra("thread", thread).putExtra("address", address)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val sender = NPerson.Builder().setName(groupName ?: name).setKey(address).build()
-        val me = NPerson.Builder().setName(w.getString(R.string.me)).build()
-        val style = Notification.MessagingStyle(me)
-            .setGroupConversation(groupName != null)
-            .apply { if (groupName != null) setConversationTitle(groupName) }
-        val now = System.currentTimeMillis()
-        if (hidden) style.addMessage(w.getString(R.string.hidden_preview, lines.size), now, sender)
-        else lines.forEachIndexed { i, l -> style.addMessage(l, now - (lines.size - i) * 1000L, sender) }
+        val displaySender = groupName ?: name
+        val code = Sms.otp(body)
+        val useOtpCard = code != null && !hidden
 
         val bgExtras = Bundle().apply { putBoolean("android.support.action.showsUserInterface", false) }
         fun action(label: String, code: Int, act: String, semantic: Int = Notification.Action.SEMANTIC_ACTION_NONE, extra: Intent.() -> Unit = {}) =
@@ -558,18 +553,35 @@ object Notify {
         val warn = if (groupName == null && !hidden) Assist.warning(c, address, body, Names.of(c, address).first != null) else null
         val subText = listOfNotNull(sim, warn?.let { "⚠ $it" }).joinToString(" · ").ifEmpty { null }
         val ch = if (PrayerSilence.inPrayer(c)) CH_SILENT else CH
-        val b = SahlNotif.apply(c, Notification.Builder(c, ch)).setStyle(style)
+        val b = if (useOtpCard && code != null) {
+            SahlNotif.applyOtp(c, w, Notification.Builder(c, ch), displaySender, code, body)
+        } else {
+            val sender = NPerson.Builder().setName(displaySender).setKey(address).build()
+            val me = NPerson.Builder().setName(w.getString(R.string.me)).build()
+            val style = Notification.MessagingStyle(me)
+                .setGroupConversation(groupName != null)
+                .apply { if (groupName != null) setConversationTitle(groupName) }
+            val now = System.currentTimeMillis()
+            if (hidden) style.addMessage(w.getString(R.string.hidden_preview, lines.size), now, sender)
+            else lines.forEachIndexed { i, l -> style.addMessage(l, now - (lines.size - i) * 1000L, sender) }
+            SahlNotif.apply(c, Notification.Builder(c, ch)).setStyle(style)
+        }
             .apply { if (subText != null) setSubText(subText) }
             .setContentIntent(open).setAutoCancel(true).setCategory(Notification.CATEGORY_MESSAGE)
             .setOnlyAlertOnce(quiet)
-            .setVisibility(if (hidden) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PRIVATE)
-        // Hidden: "Show" comes first; when revealed, "Hide" comes first, then the usual quick buttons
-        if (hidden) b.addAction(action(w.getString(R.string.show), 3, "show"))
-        else if (Prefs.hidden(c, thread)) b.addAction(action(w.getString(R.string.hide), 4, "hide"))
-        b.addAction(reply)
-        val code = Sms.otp(body)
-        if (code != null) b.addAction(action(if (hidden) w.getString(R.string.copy_code_hidden) else w.getString(R.string.copy_code_read, code), 2, "copy") { putExtra("code", code) })
-        b.addAction(action(w.getString(R.string.mark_read), 1, "read", Notification.Action.SEMANTIC_ACTION_MARK_AS_READ))
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+        if (useOtpCard && code != null) {
+            b.addAction(action(w.getString(R.string.copy_code_read, code), 2, "copy") { putExtra("code", code) })
+            b.addAction(action(w.getString(R.string.mark_read), 1, "read", Notification.Action.SEMANTIC_ACTION_MARK_AS_READ))
+            if (Prefs.hidden(c, thread)) b.addAction(action(w.getString(R.string.hide), 4, "hide"))
+        } else {
+            // Hidden: "Show" comes first; when revealed, "Hide" comes first, then the usual quick buttons
+            if (hidden) b.addAction(action(w.getString(R.string.show), 3, "show"))
+            else if (Prefs.hidden(c, thread)) b.addAction(action(w.getString(R.string.hide), 4, "hide"))
+            b.addAction(reply)
+            if (code != null) b.addAction(action(w.getString(R.string.copy_code_hidden), 2, "copy") { putExtra("code", code) })
+            b.addAction(action(w.getString(R.string.mark_read), 1, "read", Notification.Action.SEMANTIC_ACTION_MARK_AS_READ))
+        }
         c.getSystemService(NotificationManager::class.java)?.notify(id, b.build())
     }
 

@@ -197,4 +197,5 @@
     <string name="union_short_qibla">Qibla</string>
     <string name="union_short_sync">Sync</string>
     <string name="union_empty">No other Sahl apps installed</string>
+    <string name="otp_badge">OTP</string>
 </resources>

@@ -197,4 +197,5 @@
     <string name="union_short_qibla">القبلة</string>
     <string name="union_short_sync">المزامنة</string>
     <string name="union_empty">لا توجد تطبيقات سهل أخرى مثبتة</string>
+    <string name="otp_badge">رمز تحقق</string>
 </resources>
