@@ -328,22 +328,48 @@ object Mms {
         return from to all.distinctBy { Norm.phoneKey(it) }
     }
 
-    fun inThread(c: Context, thread: Long, limit: Int = 200): List<MmsMsg> {
-        val out = ArrayList<MmsMsg>()
+    data class MmsPage(val items: List<MmsMsg>, val hasMore: Boolean)
+
+    fun inThreadPage(
+        c: Context,
+        thread: Long,
+        limit: Int = 50,
+        beforeDateMs: Long? = null,
+        excludeIds: Set<Long> = emptySet()
+    ): MmsPage {
+        val out = ArrayList<MmsMsg>(minOf(limit + 1, 64))
+        val mine = Sms.myNumbers(c)
+        val selection = if (beforeDateMs != null) "thread_id=? AND date<=?" else "thread_id=?"
+        val args = if (beforeDateMs != null) {
+            arrayOf(thread.toString(), (beforeDateMs / 1000L).toString())
+        } else {
+            arrayOf(thread.toString())
+        }
         try {
-            c.contentResolver.query(Telephony.Mms.CONTENT_URI, arrayOf("_id", "date", "msg_box", "read", "sub_id"),
-                "thread_id=?", arrayOf(thread.toString()), "date DESC")?.use {
-                while (it.moveToNext() && out.size < limit) {
+            c.contentResolver.query(
+                Telephony.Mms.CONTENT_URI,
+                arrayOf("_id", "date", "msg_box", "read", "sub_id"),
+                selection,
+                args,
+                "date DESC, _id DESC"
+            )?.use {
+                while (it.moveToNext() && out.size <= limit) {
                     val id = it.getLong(0)
+                    if (id in excludeIds) continue
                     val (t, imgs) = text(c, id)
                     val (from, all0) = addresses(c, id)
-                    val mine = Sms.myNumbers(c); val all = all0.filter { Norm.phoneKey(it) !in mine }
+                    val all = all0.filter { a -> Norm.phoneKey(a) !in mine }
                     out.add(MmsMsg(id, thread, it.getLong(1) * 1000, it.getInt(2), it.getInt(3) == 1, t, imgs, from, all, it.getInt(4)))
                 }
             }
         } catch (e: Exception) { }
-        return out
+        val hasMore = out.size > limit
+        val page = if (hasMore) out.subList(0, limit).reversed() else out.reversed()
+        return MmsPage(page, hasMore)
     }
+
+    fun inThread(c: Context, thread: Long, limit: Int = 200): List<MmsMsg> =
+        inThreadPage(c, thread, limit).items
 
     /** Latest MMS per thread (for the conversation list). */
     fun latest(c: Context, scan: Int = 600): Map<Long, MmsMsg> {
