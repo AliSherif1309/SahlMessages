@@ -86,7 +86,7 @@ class ThreadActivity : SahlActivity() {
     private var metaGeneration = 0
     private var hasMoreOlder = false
     private var isLoadingOlder = false
-    private var isInitialLoading = false
+    private val spinnerController = LoadingSpinnerController(LoadingSpinnerController.SPINNER_DELAY_MS)
     private var lastWarnText: String? = null
     private var lastSuggestions: List<String> = emptyList()
     private var markedReadForThread = -1L
@@ -94,9 +94,15 @@ class ThreadActivity : SahlActivity() {
     private val clearHighlight = Runnable { highlightActive = false; adapter.notifyDataSetChanged() }
     private val saveDraftRunnable = Runnable { saveDraftNow() }
     private val showLoadingRunnable = Runnable {
-        if (isInitialLoading && msgs.isEmpty() && ::loadingSpinner.isInitialized) {
+        if (::loadingSpinner.isInitialized && spinnerController.onDelayElapsed(msgs.isNotEmpty())) {
             loadingSpinner.visibility = View.VISIBLE
         }
+    }
+
+    private fun hideLoadingSpinner() {
+        main.removeCallbacks(showLoadingRunnable)
+        spinnerController.onLoadFinished()
+        if (::loadingSpinner.isInitialized) loadingSpinner.visibility = View.GONE
     }
 
     private val observer = object : ContentObserver(main) {
@@ -182,7 +188,7 @@ class ThreadActivity : SahlActivity() {
             setOnScrollListener(object : AbsListView.OnScrollListener {
                 override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) {}
                 override fun onScroll(view: AbsListView?, firstVisibleItem: Int, visibleItemCount: Int, totalItemCount: Int) {
-                    if (firstVisibleItem <= 5 && totalItemCount > 0 && hasMoreOlder && !isLoadingOlder && !isInitialLoading) {
+                    if (firstVisibleItem <= 5 && totalItemCount > 0 && hasMoreOlder && !isLoadingOlder && !spinnerController.isLoading) {
                         loadOlderMessages()
                     }
                 }
@@ -368,10 +374,10 @@ class ThreadActivity : SahlActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        hideLoadingSpinner()
         main.removeCallbacks(saveDraftRunnable)
         main.removeCallbacks(reload)
         main.removeCallbacks(clearHighlight)
-        main.removeCallbacks(showLoadingRunnable)
     }
 
     @Suppress("DEPRECATION")
@@ -392,11 +398,6 @@ class ThreadActivity : SahlActivity() {
         val parts = try { android.telephony.SmsMessage.calculateLength(t, false) } catch (e: Exception) { null }
         counter.text = if (parts != null) "${parts[2]} / ${parts[0]}" else ""
     }
-
-    private data class InitialLoadResult(
-        val page: MergedPage,
-        val cachedMemberNames: Map<String, String>
-    )
 
     private data class AsyncMetaResult(
         val warn: String?,
@@ -423,108 +424,168 @@ class ThreadActivity : SahlActivity() {
 
     private fun load() {
         val tid = thread
-        if (tid == 0L) return
-        val gen = ++loadGeneration
-        if (msgs.isEmpty()) {
-            isInitialLoading = true
-            main.removeCallbacks(showLoadingRunnable)
-            main.postDelayed(showLoadingRunnable, 150L)
+        if (tid == 0L) {
+            hideLoadingSpinner()
+            return
         }
-        runBg({
+        val gen = ++loadGeneration
+        val spinnerDelay = spinnerController.onLoadStarted(msgs.isNotEmpty())
+        if (spinnerDelay != null) {
+            main.removeCallbacks(showLoadingRunnable)
+            main.postDelayed(showLoadingRunnable, spinnerDelay)
+        } else {
+            hideLoadingSpinner()
+        }
+        Sahl.io.execute {
             val app = applicationContext
-            val smsPage = try {
-                Sms.messagesPage(app, tid, ThreadPageMerger.INITIAL_PAGE_SIZE)
-            } catch (_: Exception) {
-                Sms.SmsPage(emptyList(), false)
-            }
-            val mmsPage = try {
-                Mms.inThreadPage(app, tid, ThreadPageMerger.INITIAL_PAGE_SIZE)
-            } catch (_: Exception) {
-                Mms.MmsPage(emptyList(), false)
-            }
-            val merged = ThreadPageMerger.mergeInitialPage(
-                smsPage.items,
-                smsPage.hasMore,
-                mmsPage.items,
-                mmsPage.hasMore,
-                ThreadPageMerger.INITIAL_PAGE_SIZE
-            )
-            val cachedNames = HashMap<String, String>()
-            if (group) {
-                for (item in merged.items) {
-                    if (item is MmsMsg) {
-                        val from = item.from
-                        if (!item.outgoing && from != null && !cachedNames.containsKey(from)) {
-                            Names.cached(from).first?.let { cachedNames[from] = it }
+            try {
+                // 1. SMS-first fast path: emit bounded SMS page immediately without waiting on MMS queries.
+                val smsPage = try {
+                    Sms.messagesPage(app, tid, ThreadPageMerger.INITIAL_PAGE_SIZE)
+                } catch (_: Throwable) {
+                    Sms.SmsPage(emptyList(), false)
+                }
+                val smsPassHadMessages = smsPage.items.isNotEmpty()
+                if (gen != loadGeneration || tid != thread) return@execute
+
+                postUi {
+                    try {
+                        if (gen != loadGeneration || tid != thread) return@postUi
+                        val smsFirstPage = ThreadPageMerger.mergeSmsFirstPass(
+                            existing = msgs,
+                            sms = smsPage.items,
+                            smsHasMore = smsPage.hasMore,
+                            existingHasMore = hasMoreOlder,
+                            pageSize = ThreadPageMerger.INITIAL_PAGE_SIZE
+                        )
+                        applyLoadedPage(tid, smsFirstPage, emptyMap(), isFinalPass = false)
+                    } finally {
+                        if (gen == loadGeneration) hideLoadingSpinner()
+                    }
+                }
+
+                if (gen != loadGeneration || tid != thread) return@execute
+
+                // 2. Secondary async pass: load MMS for this thread and merge if any exist.
+                val mmsPage = try {
+                    Mms.inThreadPage(app, tid, ThreadPageMerger.INITIAL_PAGE_SIZE)
+                } catch (_: Throwable) {
+                    Mms.MmsPage(emptyList(), false)
+                }
+                if (gen != loadGeneration || tid != thread) return@execute
+
+                val merged = ThreadPageMerger.mergeInitialPage(
+                    smsPage.items,
+                    smsPage.hasMore,
+                    mmsPage.items,
+                    mmsPage.hasMore,
+                    ThreadPageMerger.INITIAL_PAGE_SIZE
+                )
+                val cachedNames = HashMap<String, String>()
+                if (group) {
+                    for (item in merged.items) {
+                        if (item is MmsMsg) {
+                            val from = item.from
+                            if (!item.outgoing && from != null && !cachedNames.containsKey(from)) {
+                                Names.cached(from).first?.let { cachedNames[from] = it }
+                            }
                         }
                     }
                 }
+                postUi {
+                    try {
+                        if (gen != loadGeneration || tid != thread) return@postUi
+                        applyLoadedPage(tid, merged, cachedNames, isFinalPass = true, previousPassEmpty = !smsPassHadMessages)
+                    } finally {
+                        if (gen == loadGeneration) hideLoadingSpinner()
+                    }
+                }
+            } catch (_: Throwable) {
+                postUi {
+                    if (gen == loadGeneration) {
+                        spinnerController.onLoadError()
+                        hideLoadingSpinner()
+                    }
+                }
             }
-            InitialLoadResult(merged, cachedNames)
-        }) { res ->
-            if (gen != loadGeneration || tid != thread) return@runBg
-            main.removeCallbacks(showLoadingRunnable)
-            isInitialLoading = false
-            loadingSpinner.visibility = View.GONE
+        }
+    }
 
-            val wasAtBottom = isAtBottom()
-            val nextPage = if (msgs.isEmpty()) {
-                res.page
-            } else {
-                ThreadPageMerger.mergeRefresh(msgs, res.page.items, hasMoreOlder, res.page.hasMoreOlder)
-            }
-            val contentChanged = ThreadPageMerger.hasContentChanged(msgs, nextPage.items)
-            val mergedNames = if (res.cachedMemberNames.isEmpty()) memberNames else (memberNames + res.cachedMemberNames)
-            val namesChanged = mergedNames != memberNames
+    private fun applyLoadedPage(
+        tid: Long,
+        loadedPage: MergedPage,
+        cachedMemberNames: Map<String, String>,
+        isFinalPass: Boolean,
+        previousPassEmpty: Boolean = false
+    ) {
+        val wasAtBottom = isAtBottom()
+        val nextPage = if (msgs.isEmpty()) {
+            loadedPage
+        } else {
+            ThreadPageMerger.mergeRefresh(msgs, loadedPage.items, hasMoreOlder, loadedPage.hasMoreOlder)
+        }
+        val contentChanged = ThreadPageMerger.hasContentChanged(msgs, nextPage.items)
+        val mergedNames = if (cachedMemberNames.isEmpty()) memberNames else (memberNames + cachedMemberNames)
+        val namesChanged = mergedNames != memberNames
 
-            if (contentChanged || namesChanged || msgs.isEmpty()) {
-                val preserveAnchor = !wasAtBottom && !scrollToBottomOnNextLoad && msgs.isNotEmpty()
-                val firstPos = if (preserveAnchor) list.firstVisiblePosition else 0
-                val firstTop = if (preserveAnchor) (list.getChildAt(0)?.top ?: 0) else 0
-                if (preserveAnchor) list.transcriptMode = ListView.TRANSCRIPT_MODE_DISABLED
+        if (contentChanged || namesChanged || (msgs.isEmpty() && isFinalPass)) {
+            val preserveAnchor = !wasAtBottom && !scrollToBottomOnNextLoad && msgs.isNotEmpty()
+            val firstPos = if (preserveAnchor) list.firstVisiblePosition else 0
+            val firstTop = if (preserveAnchor) (list.getChildAt(0)?.top ?: 0) else 0
+            if (preserveAnchor) list.transcriptMode = ListView.TRANSCRIPT_MODE_DISABLED
 
-                msgs = nextPage.items
-                hasMoreOlder = nextPage.hasMoreOlder
-                memberNames = mergedNames
+            msgs = nextPage.items
+            hasMoreOlder = nextPage.hasMoreOlder
+            memberNames = mergedNames
+            if (contentChanged || namesChanged) {
                 adapter.notifyDataSetChanged()
-
-                if (preserveAnchor) {
-                    list.setSelectionFromTop(firstPos.coerceIn(0, (msgs.size - 1).coerceAtLeast(0)), firstTop)
-                    list.transcriptMode = ListView.TRANSCRIPT_MODE_NORMAL
-                }
-            } else {
-                hasMoreOlder = nextPage.hasMoreOlder
             }
 
+            if (preserveAnchor) {
+                list.setSelectionFromTop(firstPos.coerceIn(0, (msgs.size - 1).coerceAtLeast(0)), firstTop)
+                list.transcriptMode = ListView.TRANSCRIPT_MODE_NORMAL
+            }
+        } else {
+            hasMoreOlder = nextPage.hasMoreOlder
+        }
+
+        if (msgs.isNotEmpty() || isFinalPass) {
             ThreadMemoryCache.put(tid, CachedThread(msgs, hasMoreOlder, memberNames))
-            renderScheduled()
+        }
+        renderScheduled()
 
-            var jumped = false
-            if (highlightMsgId > 0L) {
-                val idx = msgs.indexOfFirst { (it is Msg && it.id == highlightMsgId) || (it is MmsMsg && it.id == highlightMsgId) }
-                if (idx >= 0) {
-                    highlightActive = true
-                    jumped = true
-                    scrollToBottomOnNextLoad = false
-                    adapter.notifyDataSetChanged()
-                    list.post { list.setSelection(idx) }
-                    main.removeCallbacks(clearHighlight)
-                    main.postDelayed(clearHighlight, 2200L)
-                } else if (hasMoreOlder) {
-                    jumped = true
-                    scrollToBottomOnNextLoad = false
-                    loadOlderMessages()
-                }
-            }
-            if (searchQuery.isNotBlank()) {
-                recomputeMatches(jumpToLatest = highlightMsgId <= 0L)
+        var jumped = false
+        if (highlightMsgId > 0L) {
+            val idx = msgs.indexOfFirst { (it is Msg && it.id == highlightMsgId) || (it is MmsMsg && it.id == highlightMsgId) }
+            if (idx >= 0) {
+                highlightActive = true
                 jumped = true
-            }
-            if (!jumped && (scrollToBottomOnNextLoad || wasAtBottom) && msgs.isNotEmpty()) {
                 scrollToBottomOnNextLoad = false
-                list.post { if (msgs.isNotEmpty()) list.setSelection(msgs.lastIndex) }
+                adapter.notifyDataSetChanged()
+                list.post { list.setSelection(idx) }
+                main.removeCallbacks(clearHighlight)
+                main.postDelayed(clearHighlight, 2200L)
+            } else if (isFinalPass && hasMoreOlder) {
+                jumped = true
+                scrollToBottomOnNextLoad = false
+                loadOlderMessages()
             }
+        }
+        if (searchQuery.isNotBlank() && (!isFinalPass || contentChanged)) {
+            recomputeMatches(jumpToLatest = highlightMsgId <= 0L)
+            jumped = true
+        }
+        if (!jumped && (scrollToBottomOnNextLoad || wasAtBottom) && msgs.isNotEmpty() && (!isFinalPass || contentChanged)) {
+            scrollToBottomOnNextLoad = false
+            list.post { if (msgs.isNotEmpty()) list.setSelection(msgs.lastIndex) }
+        }
 
+        if (!isFinalPass) {
+            if (msgs.isNotEmpty()) {
+                loadAsyncMetadata(tid, msgs)
+                scheduleDeferredMarkRead(tid, msgs)
+            }
+        } else if (contentChanged || namesChanged || previousPassEmpty) {
             loadAsyncMetadata(tid, msgs)
             scheduleDeferredMarkRead(tid, msgs)
         }

@@ -16,6 +16,11 @@ class ThreadCache(private val maxThreads: Int = 15) {
             size > maxThreads
     }
 
+    fun contains(threadId: Long): Boolean {
+        if (threadId <= 0L) return false
+        synchronized(lock) { return map.containsKey(threadId) }
+    }
+
     fun get(threadId: Long): CachedThread? {
         if (threadId <= 0L) return null
         synchronized(lock) { return map[threadId] }
@@ -24,6 +29,15 @@ class ThreadCache(private val maxThreads: Int = 15) {
     fun put(threadId: Long, entry: CachedThread) {
         if (threadId <= 0L) return
         synchronized(lock) { map[threadId] = entry }
+    }
+
+    fun putIfAbsent(threadId: Long, entry: CachedThread): Boolean {
+        if (threadId <= 0L) return false
+        synchronized(lock) {
+            if (map.containsKey(threadId)) return false
+            map[threadId] = entry
+            return true
+        }
     }
 
     fun invalidate(threadId: Long) {
@@ -44,11 +58,70 @@ class ThreadCache(private val maxThreads: Int = 15) {
 object ThreadMemoryCache {
     private val cache = ThreadCache(15)
 
+    fun contains(threadId: Long): Boolean = cache.contains(threadId)
     fun get(threadId: Long): CachedThread? = cache.get(threadId)
     fun put(threadId: Long, entry: CachedThread) = cache.put(threadId, entry)
+    fun putIfAbsent(threadId: Long, entry: CachedThread): Boolean = cache.putIfAbsent(threadId, entry)
     fun invalidate(threadId: Long) = cache.invalidate(threadId)
     fun clear() = cache.clear()
     fun size(): Int = cache.size()
+    internal fun cache(): ThreadCache = cache
+}
+
+/** Pre-warms the in-memory thread cache for top inbox conversations on a low-priority background thread. */
+object ThreadPrewarmer {
+    const val DEFAULT_MAX_THREADS = 10
+    const val DEFAULT_MESSAGES_PER_THREAD = 40
+
+    val executor: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "sahl-thread-prewarm").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
+    }
+
+    fun selectThreadsToWarm(
+        threadIds: List<Long>,
+        cache: ThreadCache,
+        maxThreads: Int = DEFAULT_MAX_THREADS
+    ): List<Long> {
+        if (maxThreads <= 0 || threadIds.isEmpty()) return emptyList()
+        val seen = HashSet<Long>(minOf(threadIds.size, maxThreads) * 2)
+        val out = ArrayList<Long>(minOf(threadIds.size, maxThreads))
+        for (tid in threadIds) {
+            if (tid <= 0L || !seen.add(tid)) continue
+            if (out.size >= maxThreads) break
+            if (!cache.contains(tid)) out.add(tid)
+        }
+        return out
+    }
+
+    fun warmThreads(
+        threadIds: List<Long>,
+        cache: ThreadCache,
+        isCancelled: () -> Boolean,
+        maxThreads: Int = DEFAULT_MAX_THREADS,
+        messagesPerThread: Int = DEFAULT_MESSAGES_PER_THREAD,
+        loader: (threadId: Long, limit: Int) -> CachedThread?
+    ): Int {
+        if (isCancelled() || messagesPerThread <= 0) return 0
+        val targets = selectThreadsToWarm(threadIds, cache, maxThreads)
+        var warmed = 0
+        for (tid in targets) {
+            if (isCancelled()) break
+            if (cache.contains(tid)) continue
+            val entry = try {
+                loader(tid, messagesPerThread)
+            } catch (_: Throwable) {
+                null
+            }
+            if (isCancelled()) break
+            if (entry != null && cache.putIfAbsent(tid, entry)) {
+                warmed++
+            }
+        }
+        return warmed
+    }
 }
 
 data class MergedPage(val items: List<Any>, val hasMoreOlder: Boolean)
@@ -118,6 +191,21 @@ object ThreadPageMerger {
             addedCount = page.size,
             hasMoreOlder = hasMore
         )
+    }
+
+    fun mergeSmsFirstPass(
+        existing: List<Any>,
+        sms: List<Msg>,
+        smsHasMore: Boolean,
+        existingHasMore: Boolean,
+        pageSize: Int = INITIAL_PAGE_SIZE
+    ): MergedPage {
+        if (existing.isEmpty()) {
+            return mergeInitialPage(sms, smsHasMore, emptyList(), false, pageSize)
+        }
+        val existingMms = existing.filterIsInstance<MmsMsg>()
+        val latest = mergeInitialPage(sms, smsHasMore, existingMms, false, pageSize)
+        return mergeRefresh(existing, latest.items, existingHasMore, latest.hasMoreOlder)
     }
 
     fun mergeRefresh(
@@ -217,5 +305,45 @@ class SelfWriteObserverGuard(private val suppressWindowMs: Long = 800L) {
             inFlight = false
             suppressUntilMs = 0L
         }
+    }
+}
+
+/** Coordinates delayed loading spinner visibility so fast cold opens never flash and spinners always hide. */
+class LoadingSpinnerController(private val delayMs: Long = SPINNER_DELAY_MS) {
+    companion object {
+        const val SPINNER_DELAY_MS = 350L
+    }
+
+    var isLoading: Boolean = false
+        private set
+    var isSpinnerVisible: Boolean = false
+        private set
+
+    fun onLoadStarted(hasVisibleMessages: Boolean): Long? {
+        if (hasVisibleMessages) {
+            isLoading = false
+            isSpinnerVisible = false
+            return null
+        }
+        isLoading = true
+        return delayMs
+    }
+
+    fun onDelayElapsed(hasVisibleMessages: Boolean): Boolean {
+        if (isLoading && !hasVisibleMessages) {
+            isSpinnerVisible = true
+            return true
+        }
+        isSpinnerVisible = false
+        return false
+    }
+
+    fun onLoadFinished() {
+        isLoading = false
+        isSpinnerVisible = false
+    }
+
+    fun onLoadError() {
+        onLoadFinished()
     }
 }
