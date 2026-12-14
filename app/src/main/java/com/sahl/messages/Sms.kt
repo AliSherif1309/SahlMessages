@@ -11,6 +11,7 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -244,6 +245,15 @@ object Sms {
         excludeIds: Set<Long> = emptySet()
     ): SmsPage {
         val out = ArrayList<Msg>(minOf(limit + 1, 64))
+        val projection = arrayOf(
+            Telephony.Sms._ID,
+            Telephony.Sms.BODY,
+            Telephony.Sms.DATE,
+            Telephony.Sms.TYPE,
+            Telephony.Sms.READ,
+            Telephony.Sms.SUBSCRIPTION_ID,
+            Telephony.Sms.STATUS
+        )
         val selection = if (beforeDate != null) {
             "${Telephony.Sms.THREAD_ID}=? AND ${Telephony.Sms.DATE}<=?"
         } else {
@@ -254,21 +264,24 @@ object Sms {
         } else {
             arrayOf(threadId.toString())
         }
-        c.contentResolver.query(
-            Telephony.Sms.CONTENT_URI,
-            arrayOf(
-                Telephony.Sms._ID,
-                Telephony.Sms.BODY,
-                Telephony.Sms.DATE,
-                Telephony.Sms.TYPE,
-                Telephony.Sms.READ,
-                Telephony.Sms.SUBSCRIPTION_ID,
-                Telephony.Sms.STATUS
-            ),
-            selection,
-            args,
-            "${Telephony.Sms.DATE} DESC, ${Telephony.Sms._ID} DESC"
-        )?.use {
+        val sortOrder = "${Telephony.Sms.DATE} DESC, ${Telephony.Sms._ID} DESC"
+        val queryLimit = limit + 1 + excludeIds.size
+        val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val queryArgs = Bundle().apply {
+                    putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+                    putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
+                    putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, sortOrder)
+                    putInt(ContentResolver.QUERY_ARG_LIMIT, queryLimit)
+                }
+                c.contentResolver.query(Telephony.Sms.CONTENT_URI, projection, queryArgs, null)
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        } ?: c.contentResolver.query(Telephony.Sms.CONTENT_URI, projection, selection, args, sortOrder)
+        cursor?.use {
             while (it.moveToNext() && out.size <= limit) {
                 val id = it.getLong(0)
                 if (id in excludeIds) continue

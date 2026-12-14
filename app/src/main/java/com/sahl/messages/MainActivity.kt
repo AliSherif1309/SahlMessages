@@ -67,6 +67,10 @@ class MainActivity : SahlActivity() {
     private var pendingSearch: Runnable? = null
     private var lastDeepQuery = ""
     private var lastBankKey = ""
+    private val prewarmGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+    private var prewarmFuture: java.util.concurrent.Future<*>? = null
+    private var prewarmPostRunnable: Runnable? = null
+    private var isActivityStarted = false
 
     private val perms = arrayOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS,
         Manifest.permission.READ_CONTACTS, Manifest.permission.READ_PHONE_STATE)
@@ -175,6 +179,11 @@ class MainActivity : SahlActivity() {
         if (!crashOpen && !granted()) askPermissions()
     }
 
+    override fun onStart() {
+        super.onStart()
+        isActivityStarted = true
+    }
+
     override fun onResume() {
         super.onResume()
         renderBanner(); renderChips(); renderDates()
@@ -186,7 +195,19 @@ class MainActivity : SahlActivity() {
         }
     }
 
-    override fun onDestroy() { super.onDestroy(); if (observing) contentResolver.unregisterContentObserver(observer) }
+    override fun onStop() {
+        super.onStop()
+        isActivityStarted = false
+        cancelPrewarm()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        cancelPrewarm()
+        main.removeCallbacks(reload)
+        pendingSearch?.let { main.removeCallbacks(it) }
+        if (observing) contentResolver.unregisterContentObserver(observer)
+    }
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
@@ -328,6 +349,7 @@ class MainActivity : SahlActivity() {
     }
 
     private fun load() {
+        cancelPrewarm()
         val cached = readCache()
         if (all.isEmpty() && cached.isNotEmpty()) {
             all = cached
@@ -451,6 +473,60 @@ class MainActivity : SahlActivity() {
         refreshBankSummary()
         adapter.notifyDataSetChanged()
         updateEmptyState()
+        schedulePrewarm(shown)
+    }
+
+    private fun cancelPrewarm() {
+        prewarmGeneration.incrementAndGet()
+        prewarmPostRunnable?.let {
+            if (::list.isInitialized) list.removeCallbacks(it)
+            main.removeCallbacks(it)
+        }
+        prewarmPostRunnable = null
+        prewarmFuture?.cancel(true)
+        prewarmFuture = null
+    }
+
+    private fun schedulePrewarm(conversations: List<Conversation>) {
+        if (!isActivityStarted || isFinishing || isDestroyed || folder != 0 || query.isNotBlank() || conversations.isEmpty()) {
+            return
+        }
+        cancelPrewarm()
+        val topThreadIds = conversations.asSequence()
+            .map { it.threadId }
+            .filter { it > 0L }
+            .distinct()
+            .take(ThreadPrewarmer.DEFAULT_MAX_THREADS)
+            .toList()
+        if (topThreadIds.isEmpty()) return
+
+        val gen = prewarmGeneration.get()
+        val postRunnable = Runnable {
+            prewarmPostRunnable = null
+            if (gen != prewarmGeneration.get() || !isActivityStarted || isFinishing || isDestroyed) return@Runnable
+            val targets = ThreadPrewarmer.selectThreadsToWarm(topThreadIds, ThreadMemoryCache.cache())
+            if (targets.isEmpty()) return@Runnable
+            val app = applicationContext
+            prewarmFuture = ThreadPrewarmer.executor.submit {
+                try {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                } catch (_: Throwable) { }
+                ThreadPrewarmer.warmThreads(
+                    threadIds = targets,
+                    cache = ThreadMemoryCache.cache(),
+                    isCancelled = {
+                        gen != prewarmGeneration.get() || !isActivityStarted || isFinishing || isDestroyed || Thread.currentThread().isInterrupted
+                    },
+                    maxThreads = ThreadPrewarmer.DEFAULT_MAX_THREADS,
+                    messagesPerThread = ThreadPrewarmer.DEFAULT_MESSAGES_PER_THREAD
+                ) { tid, limit ->
+                    val page = Sms.messagesPage(app, tid, limit)
+                    if (page.items.isEmpty()) null else CachedThread(page.items, page.hasMore)
+                }
+            }
+        }
+        prewarmPostRunnable = postRunnable
+        list.post(postRunnable)
     }
 
     private fun deepSearch(q: String): Map<Long, Pair<Long, String>> = try {

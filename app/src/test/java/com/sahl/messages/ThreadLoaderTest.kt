@@ -158,4 +158,137 @@ class ThreadLoaderTest {
         guard.finishSelfWrite(2050L, wroteChanges = false)
         assertFalse(guard.shouldIgnoreObserverChange(2051L, "content://sms"))
     }
+
+    @Test
+    fun threadPrewarmer_warmsTop10UncachedThreadsWith40Messages_andSkipsAlreadyCached() {
+        val cache = ThreadCache(15)
+        val existingEntry = CachedThread(listOf(sms(999L, 999_000L)), hasMoreOlder = false)
+        cache.put(2L, existingEntry)
+
+        val loadedCalls = ArrayList<Pair<Long, Int>>()
+        val topThreads = (1L..10L).toList()
+
+        val warmed = ThreadPrewarmer.warmThreads(
+            threadIds = topThreads,
+            cache = cache,
+            isCancelled = { false }
+        ) { tid, limit ->
+            loadedCalls.add(tid to limit)
+            CachedThread(listOf(sms(tid, tid * 1000L)), hasMoreOlder = true)
+        }
+
+        // Top 10 selected; thread 2 skipped because already cached -> 9 warmed.
+        assertEquals(9, warmed)
+        assertEquals(9, loadedCalls.size)
+        assertTrue(loadedCalls.all { it.second == ThreadPrewarmer.DEFAULT_MESSAGES_PER_THREAD })
+        assertFalse(loadedCalls.any { it.first == 2L })
+        assertEquals(existingEntry, cache.get(2L))
+        assertNotNull(cache.get(1L))
+        assertNotNull(cache.get(10L))
+
+        // Additional threads beyond top 10 cap are bounded by maxThreads = 10.
+        val extraWarmed = ThreadPrewarmer.warmThreads(
+            threadIds = (1L..14L).toList(),
+            cache = cache,
+            isCancelled = { false }
+        ) { tid, _ ->
+            CachedThread(listOf(sms(tid, tid * 1000L)), hasMoreOlder = true)
+        }
+        assertEquals(4, extraWarmed)
+        assertNotNull(cache.get(14L))
+    }
+
+    @Test
+    fun threadPrewarmer_respectsCancellation_andDoesNotOverwriteExistingCacheEntry() {
+        val cache = ThreadCache(15)
+        var cancelled = false
+        val loadedIds = ArrayList<Long>()
+
+        val warmed = ThreadPrewarmer.warmThreads(
+            threadIds = listOf(10L, 20L, 30L),
+            cache = cache,
+            isCancelled = { cancelled },
+            maxThreads = 10,
+            messagesPerThread = 40
+        ) { tid, _ ->
+            loadedIds.add(tid)
+            if (tid == 10L) {
+                // Simulate concurrent user open putting a fuller entry before prewarmer finishes.
+                cache.put(10L, CachedThread(listOf(sms(100L, 100_000L)), hasMoreOlder = false))
+            }
+            if (tid == 20L) {
+                cancelled = true
+            }
+            CachedThread(listOf(sms(tid, tid * 1000L)), hasMoreOlder = true)
+        }
+
+        // Thread 10 was already populated concurrently; thread 20 was cancelled before put; thread 30 never ran.
+        assertEquals(0, warmed)
+        assertEquals(listOf(10L, 20L), loadedIds)
+        assertEquals("s:100", ThreadPageMerger.itemKey(cache.get(10L)!!.items.single()))
+        assertNull(cache.get(20L))
+        assertNull(cache.get(30L))
+    }
+
+    @Test
+    fun mergeSmsFirstPass_emitsSmsImmediatelyOnColdOpen_thenMergesAsyncMmsWithoutChurn() {
+        val smsOnly = listOf(sms(1L, 1000L), sms(2L, 3000L))
+        val firstPass = ThreadPageMerger.mergeSmsFirstPass(
+            existing = emptyList(),
+            sms = smsOnly,
+            smsHasMore = true,
+            existingHasMore = false
+        )
+
+        assertEquals(listOf("s:1", "s:2"), firstPass.items.map { ThreadPageMerger.itemKey(it) })
+        assertTrue(firstPass.hasMoreOlder)
+
+        // When MMS pass finds no MMS, merged page equals first pass (no UI churn).
+        val noMmsFinal = ThreadPageMerger.mergeInitialPage(smsOnly, true, emptyList(), false)
+        assertFalse(ThreadPageMerger.hasContentChanged(firstPass.items, noMmsFinal.items))
+
+        // When MMS pass finds an MMS, it merges chronologically.
+        val withMmsFinal = ThreadPageMerger.mergeInitialPage(
+            smsOnly,
+            true,
+            listOf(mms(50L, 2000L)),
+            false
+        )
+        assertTrue(ThreadPageMerger.hasContentChanged(firstPass.items, withMmsFinal.items))
+        assertEquals(
+            listOf("s:1", "m:50", "s:2"),
+            withMmsFinal.items.map { ThreadPageMerger.itemKey(it) }
+        )
+    }
+
+    @Test
+    fun loadingSpinnerController_uses350msThreshold_suppressesWhenCached_andAlwaysHidesOnFinishOrError() {
+        val controller = LoadingSpinnerController()
+        assertEquals(350L, LoadingSpinnerController.SPINNER_DELAY_MS)
+
+        // Cached messages visible: never schedule or show spinner.
+        assertNull(controller.onLoadStarted(hasVisibleMessages = true))
+        assertFalse(controller.isLoading)
+        assertFalse(controller.isSpinnerVisible)
+        assertFalse(controller.onDelayElapsed(hasVisibleMessages = true))
+
+        // Cold open (no visible messages): schedule 350ms delay.
+        assertEquals(350L, controller.onLoadStarted(hasVisibleMessages = false))
+        assertTrue(controller.isLoading)
+        assertFalse(controller.isSpinnerVisible)
+
+        // If data arrives before 350ms, delayed callback must not show spinner.
+        controller.onLoadFinished()
+        assertFalse(controller.isLoading)
+        assertFalse(controller.onDelayElapsed(hasVisibleMessages = false))
+        assertFalse(controller.isSpinnerVisible)
+
+        // Slow cold open (>350ms): spinner becomes visible, then guaranteed hidden on error.
+        assertEquals(350L, controller.onLoadStarted(hasVisibleMessages = false))
+        assertTrue(controller.onDelayElapsed(hasVisibleMessages = false))
+        assertTrue(controller.isSpinnerVisible)
+        controller.onLoadError()
+        assertFalse(controller.isLoading)
+        assertFalse(controller.isSpinnerVisible)
+    }
 }
