@@ -438,16 +438,14 @@ class ThreadActivity : SahlActivity() {
         }
         Sahl.io.execute {
             val app = applicationContext
-            var smsPage = Sms.SmsPage(emptyList(), false)
-            var smsPassHadMessages = false
             try {
                 // 1. SMS-first fast path: emit bounded SMS page immediately without waiting on MMS queries.
-                smsPage = try {
+                val smsPage = try {
                     Sms.messagesPage(app, tid, ThreadPageMerger.INITIAL_PAGE_SIZE)
                 } catch (_: Throwable) {
                     Sms.SmsPage(emptyList(), false)
                 }
-                smsPassHadMessages = smsPage.items.isNotEmpty()
+                val smsPassHadMessages = smsPage.items.isNotEmpty()
                 if (gen != loadGeneration || tid != thread) return@execute
 
                 postUi {
