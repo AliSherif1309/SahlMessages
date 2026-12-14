@@ -234,16 +234,54 @@ object Sms {
     fun groupName(c: Context, members: List<String>, lookupContacts: Boolean = true) =
         members.take(4).joinToString(", ") { ((if (lookupContacts) Names.of(c, it) else Names.cached(it)).first ?: it).substringBefore(' ') } + if (members.size > 4) " +${members.size - 4}" else ""
 
-    fun messages(c: Context, threadId: Long, limit: Int = 500): List<Msg> {
-        val out = ArrayList<Msg>()
-        c.contentResolver.query(Telephony.Sms.CONTENT_URI,
-            arrayOf(Telephony.Sms._ID, Telephony.Sms.BODY, Telephony.Sms.DATE, Telephony.Sms.TYPE, Telephony.Sms.READ, Telephony.Sms.SUBSCRIPTION_ID, Telephony.Sms.STATUS),
-            "${Telephony.Sms.THREAD_ID}=?", arrayOf(threadId.toString()), Telephony.Sms.DATE + " DESC")?.use {
-            while (it.moveToNext() && out.size < limit)
-                out.add(Msg(it.getLong(0), it.getString(1) ?: "", it.getLong(2), it.getInt(3), it.getInt(4) == 1, it.getInt(5), it.getInt(6)))
+    data class SmsPage(val items: List<Msg>, val hasMore: Boolean)
+
+    fun messagesPage(
+        c: Context,
+        threadId: Long,
+        limit: Int = 50,
+        beforeDate: Long? = null,
+        excludeIds: Set<Long> = emptySet()
+    ): SmsPage {
+        val out = ArrayList<Msg>(minOf(limit + 1, 64))
+        val selection = if (beforeDate != null) {
+            "${Telephony.Sms.THREAD_ID}=? AND ${Telephony.Sms.DATE}<=?"
+        } else {
+            "${Telephony.Sms.THREAD_ID}=?"
         }
-        return out.reversed()
+        val args = if (beforeDate != null) {
+            arrayOf(threadId.toString(), beforeDate.toString())
+        } else {
+            arrayOf(threadId.toString())
+        }
+        c.contentResolver.query(
+            Telephony.Sms.CONTENT_URI,
+            arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.BODY,
+                Telephony.Sms.DATE,
+                Telephony.Sms.TYPE,
+                Telephony.Sms.READ,
+                Telephony.Sms.SUBSCRIPTION_ID,
+                Telephony.Sms.STATUS
+            ),
+            selection,
+            args,
+            "${Telephony.Sms.DATE} DESC, ${Telephony.Sms._ID} DESC"
+        )?.use {
+            while (it.moveToNext() && out.size <= limit) {
+                val id = it.getLong(0)
+                if (id in excludeIds) continue
+                out.add(Msg(id, it.getString(1) ?: "", it.getLong(2), it.getInt(3), it.getInt(4) == 1, it.getInt(5), it.getInt(6)))
+            }
+        }
+        val hasMore = out.size > limit
+        val page = if (hasMore) out.subList(0, limit).reversed() else out.reversed()
+        return SmsPage(page, hasMore)
     }
+
+    fun messages(c: Context, threadId: Long, limit: Int = 500): List<Msg> =
+        messagesPage(c, threadId, limit).items
 
     fun threadFor(c: Context, address: String): Long = try { Telephony.Threads.getOrCreateThreadId(c, address) } catch (e: Exception) { 0L }
 
@@ -274,14 +312,24 @@ object Sms {
         return 0L
     }
 
-    fun markRead(c: Context, threadId: Long) {
-        if (!isDefault(c)) return
+    fun markReadCount(c: Context, threadId: Long): Int {
+        if (!isDefault(c)) return 0
+        var updated = 0
         try {
-            c.contentResolver.update(Telephony.Sms.CONTENT_URI, ContentValues().apply { put(Telephony.Sms.READ, 1); put(Telephony.Sms.SEEN, 1) },
-                "${Telephony.Sms.THREAD_ID}=? AND ${Telephony.Sms.READ}=0", arrayOf(threadId.toString()))
+            updated += c.contentResolver.update(
+                Telephony.Sms.CONTENT_URI,
+                ContentValues().apply { put(Telephony.Sms.READ, 1); put(Telephony.Sms.SEEN, 1) },
+                "${Telephony.Sms.THREAD_ID}=? AND ${Telephony.Sms.READ}=0",
+                arrayOf(threadId.toString())
+            )
         } catch (e: Exception) { }
-        Mms.markRead(c, threadId)
+        updated += Mms.markRead(c, threadId)
         Notify.clear(c, threadId)
+        return updated
+    }
+
+    fun markRead(c: Context, threadId: Long) {
+        markReadCount(c, threadId)
     }
 
     fun markAllRead(c: Context) {

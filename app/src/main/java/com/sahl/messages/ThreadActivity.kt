@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Telephony
 import android.text.SpannableString
 import android.text.Spanned
@@ -49,6 +50,7 @@ class ThreadActivity : SahlActivity() {
     private var thread = 0L
     private lateinit var address: String
     private lateinit var list: ListView
+    private lateinit var loadingSpinner: ProgressBar
     private lateinit var input: EditText
     private lateinit var simChip: TextView
     private lateinit var counter: TextView
@@ -80,11 +82,30 @@ class ThreadActivity : SahlActivity() {
     private var isSavedContact = false
     private var resolvedName: String? = null
     private var menuLoading = false
+    private var loadGeneration = 0
+    private var metaGeneration = 0
+    private var hasMoreOlder = false
+    private var isLoadingOlder = false
+    private var isInitialLoading = false
+    private var lastWarnText: String? = null
+    private var lastSuggestions: List<String> = emptyList()
+    private var markedReadForThread = -1L
+    private val observerGuard = SelfWriteObserverGuard()
     private val clearHighlight = Runnable { highlightActive = false; adapter.notifyDataSetChanged() }
     private val saveDraftRunnable = Runnable { saveDraftNow() }
+    private val showLoadingRunnable = Runnable {
+        if (isInitialLoading && msgs.isEmpty() && ::loadingSpinner.isInitialized) {
+            loadingSpinner.visibility = View.VISIBLE
+        }
+    }
 
     private val observer = object : ContentObserver(main) {
-        override fun onChange(selfChange: Boolean) { main.removeCallbacks(reload); main.postDelayed(reload, 250) }
+        override fun onChange(selfChange: Boolean) = onChange(selfChange, null)
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            if (observerGuard.shouldIgnoreObserverChange(SystemClock.elapsedRealtime(), uri?.toString())) return
+            main.removeCallbacks(reload)
+            main.postDelayed(reload, 250)
+        }
     }
     private val reload = Runnable { load() }
 
@@ -158,8 +179,24 @@ class ThreadActivity : SahlActivity() {
             divider = null; selector = ColorDrawable(0); isStackFromBottom = true
             transcriptMode = ListView.TRANSCRIPT_MODE_NORMAL; clipToPadding = false; setPadding(0, px(8), 0, px(8))
             adapter = this@ThreadActivity.adapter
+            setOnScrollListener(object : AbsListView.OnScrollListener {
+                override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) {}
+                override fun onScroll(view: AbsListView?, firstVisibleItem: Int, visibleItemCount: Int, totalItemCount: Int) {
+                    if (firstVisibleItem <= 5 && totalItemCount > 0 && hasMoreOlder && !isLoadingOlder && !isInitialLoading) {
+                        loadOlderMessages()
+                    }
+                }
+            })
         }
-        root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        loadingSpinner = ProgressBar(this).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+        }
+        val listContainer = FrameLayout(this).apply {
+            addView(list, FrameLayout.LayoutParams(-1, -1))
+            addView(loadingSpinner, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        }
+        root.addView(listContainer, LinearLayout.LayoutParams(-1, 0, 1f))
 
         // Scheduled messages for this chat
         schedBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(12), 0, px(12), 0) }
@@ -234,6 +271,18 @@ class ThreadActivity : SahlActivity() {
             searchQuery = q
             searchBar.visibility = View.VISIBLE
             searchInput.setText(q)
+        }
+        if (thread > 0L) {
+            ThreadMemoryCache.get(thread)?.let { cached ->
+                msgs = cached.items
+                hasMoreOlder = cached.hasMoreOlder
+                memberNames = cached.memberNames
+                adapter.notifyDataSetChanged()
+                if (msgs.isNotEmpty() && highlightMsgId <= 0L && searchQuery.isBlank()) {
+                    scrollToBottomOnNextLoad = false
+                    list.setSelection(msgs.lastIndex)
+                }
+            }
         }
         sims = Sms.sims(this)
         subId = Sms.defaultSub()
@@ -322,6 +371,7 @@ class ThreadActivity : SahlActivity() {
         main.removeCallbacks(saveDraftRunnable)
         main.removeCallbacks(reload)
         main.removeCallbacks(clearHighlight)
+        main.removeCallbacks(showLoadingRunnable)
     }
 
     @Suppress("DEPRECATION")
@@ -343,11 +393,15 @@ class ThreadActivity : SahlActivity() {
         counter.text = if (parts != null) "${parts[2]} / ${parts[0]}" else ""
     }
 
-    private data class ThreadLoadResult(
-        val all: List<Any>,
-        val memberNames: Map<String, String>,
+    private data class InitialLoadResult(
+        val page: MergedPage,
+        val cachedMemberNames: Map<String, String>
+    )
+
+    private data class AsyncMetaResult(
         val warn: String?,
-        val sugg: List<String>
+        val sugg: List<String>,
+        val resolvedMemberNames: Map<String, String>
     )
 
     private fun isAtBottom(): Boolean {
@@ -357,42 +411,93 @@ class ThreadActivity : SahlActivity() {
         return lastChild.bottom <= list.height - list.paddingBottom + px(24)
     }
 
+    private fun hasUnreadIn(items: List<Any>): Boolean {
+        for (item in items) {
+            when (item) {
+                is Msg -> if (!item.read && !item.outgoing) return true
+                is MmsMsg -> if (!item.read && !item.outgoing) return true
+            }
+        }
+        return false
+    }
+
     private fun load() {
         val tid = thread
         if (tid == 0L) return
+        val gen = ++loadGeneration
+        if (msgs.isEmpty()) {
+            isInitialLoading = true
+            main.removeCallbacks(showLoadingRunnable)
+            main.postDelayed(showLoadingRunnable, 150L)
+        }
         runBg({
             val app = applicationContext
-            Sms.markRead(app, tid); Notify.clear(app, tid)
-            val sms = try { Sms.messages(app, tid) } catch (_: Exception) { emptyList() }
-            val mms = try { Mms.inThread(app, tid) } catch (_: Exception) { emptyList() }
-            val all: List<Any> = (sms + mms).sortedBy { if (it is Msg) it.date else (it as MmsMsg).date }
-            val namesMap = HashMap<String, String>()
+            val smsPage = try {
+                Sms.messagesPage(app, tid, ThreadPageMerger.INITIAL_PAGE_SIZE)
+            } catch (_: Exception) {
+                Sms.SmsPage(emptyList(), false)
+            }
+            val mmsPage = try {
+                Mms.inThreadPage(app, tid, ThreadPageMerger.INITIAL_PAGE_SIZE)
+            } catch (_: Exception) {
+                Mms.MmsPage(emptyList(), false)
+            }
+            val merged = ThreadPageMerger.mergeInitialPage(
+                smsPage.items,
+                smsPage.hasMore,
+                mmsPage.items,
+                mmsPage.hasMore,
+                ThreadPageMerger.INITIAL_PAGE_SIZE
+            )
+            val cachedNames = HashMap<String, String>()
             if (group) {
-                for (m in mms) {
-                    val from = m.from
-                    if (!m.outgoing && from != null && !namesMap.containsKey(from)) {
-                        namesMap[from] = Names.of(app, from).first ?: from
+                for (item in merged.items) {
+                    if (item is MmsMsg) {
+                        val from = item.from
+                        if (!item.outgoing && from != null && !cachedNames.containsKey(from)) {
+                            Names.cached(from).first?.let { cachedNames[from] = it }
+                        }
                     }
                 }
             }
-            val lastIn = sms.lastOrNull { !it.outgoing }
-            val known = group || Names.of(app, address).first != null
-            val warn = if (lastIn != null && !group) Assist.warning(app, address, lastIn.body, known) else null
-            val lastIsIncoming = all.lastOrNull().let { it is Msg && !it.outgoing }
-            val sugg = if (lastIsIncoming) Assist.suggestions(app, lastIn?.body) else emptyList()
-            ThreadLoadResult(all, namesMap, warn, sugg)
+            InitialLoadResult(merged, cachedNames)
         }) { res ->
+            if (gen != loadGeneration || tid != thread) return@runBg
+            main.removeCallbacks(showLoadingRunnable)
+            isInitialLoading = false
+            loadingSpinner.visibility = View.GONE
+
             val wasAtBottom = isAtBottom()
-            msgs = res.all
-            memberNames = res.memberNames
-            adapter.notifyDataSetChanged()
+            val nextPage = if (msgs.isEmpty()) {
+                res.page
+            } else {
+                ThreadPageMerger.mergeRefresh(msgs, res.page.items, hasMoreOlder, res.page.hasMoreOlder)
+            }
+            val contentChanged = ThreadPageMerger.hasContentChanged(msgs, nextPage.items)
+            val mergedNames = if (res.cachedMemberNames.isEmpty()) memberNames else (memberNames + res.cachedMemberNames)
+            val namesChanged = mergedNames != memberNames
+
+            if (contentChanged || namesChanged || msgs.isEmpty()) {
+                val preserveAnchor = !wasAtBottom && !scrollToBottomOnNextLoad && msgs.isNotEmpty()
+                val firstPos = if (preserveAnchor) list.firstVisiblePosition else 0
+                val firstTop = if (preserveAnchor) (list.getChildAt(0)?.top ?: 0) else 0
+                if (preserveAnchor) list.transcriptMode = ListView.TRANSCRIPT_MODE_DISABLED
+
+                msgs = nextPage.items
+                hasMoreOlder = nextPage.hasMoreOlder
+                memberNames = mergedNames
+                adapter.notifyDataSetChanged()
+
+                if (preserveAnchor) {
+                    list.setSelectionFromTop(firstPos.coerceIn(0, (msgs.size - 1).coerceAtLeast(0)), firstTop)
+                    list.transcriptMode = ListView.TRANSCRIPT_MODE_NORMAL
+                }
+            } else {
+                hasMoreOlder = nextPage.hasMoreOlder
+            }
+
+            ThreadMemoryCache.put(tid, CachedThread(msgs, hasMoreOlder, memberNames))
             renderScheduled()
-            warnBox.text = res.warn ?: ""; warnBox.visibility = if (res.warn != null) View.VISIBLE else View.GONE
-            suggestBox.removeAllViews()
-            if (input.text.isEmpty()) for (q in res.sugg) suggestBox.addView(text(q, 13f, col(R.color.emerald), true).apply {
-                background = round(col(R.color.tonal), 16f, col(R.color.line)); setPadding(px(14), px(7), px(14), px(7))
-                setOnClickListener { input.setText(q); input.setSelection(q.length); suggestBox.removeAllViews() }
-            }.press(16f), LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) })
 
             var jumped = false
             if (highlightMsgId > 0L) {
@@ -405,6 +510,10 @@ class ThreadActivity : SahlActivity() {
                     list.post { list.setSelection(idx) }
                     main.removeCallbacks(clearHighlight)
                     main.postDelayed(clearHighlight, 2200L)
+                } else if (hasMoreOlder) {
+                    jumped = true
+                    scrollToBottomOnNextLoad = false
+                    loadOlderMessages()
                 }
             }
             if (searchQuery.isNotBlank()) {
@@ -414,6 +523,150 @@ class ThreadActivity : SahlActivity() {
             if (!jumped && (scrollToBottomOnNextLoad || wasAtBottom) && msgs.isNotEmpty()) {
                 scrollToBottomOnNextLoad = false
                 list.post { if (msgs.isNotEmpty()) list.setSelection(msgs.lastIndex) }
+            }
+
+            loadAsyncMetadata(tid, msgs)
+            scheduleDeferredMarkRead(tid, msgs)
+        }
+    }
+
+    private fun loadOlderMessages() {
+        val tid = thread
+        if (tid == 0L || isLoadingOlder || !hasMoreOlder || msgs.isEmpty()) return
+        isLoadingOlder = true
+        val snapshot = msgs
+        val (smsBefore, smsExclude) = ThreadPageMerger.oldestBoundaryForSms(snapshot)
+        val (mmsBefore, mmsExclude) = ThreadPageMerger.oldestBoundaryForMms(snapshot)
+        runBg({
+            val app = applicationContext
+            val olderSmsPage = if (smsBefore != null) {
+                try {
+                    Sms.messagesPage(app, tid, ThreadPageMerger.OLDER_PAGE_SIZE, smsBefore, smsExclude)
+                } catch (_: Exception) {
+                    Sms.SmsPage(emptyList(), false)
+                }
+            } else {
+                Sms.SmsPage(emptyList(), false)
+            }
+            val olderMmsPage = if (mmsBefore != null) {
+                try {
+                    Mms.inThreadPage(app, tid, ThreadPageMerger.OLDER_PAGE_SIZE, mmsBefore, mmsExclude)
+                } catch (_: Exception) {
+                    Mms.MmsPage(emptyList(), false)
+                }
+            } else {
+                Mms.MmsPage(emptyList(), false)
+            }
+            ThreadPageMerger.mergeOlderPage(
+                snapshot,
+                olderSmsPage.items,
+                olderSmsPage.hasMore,
+                olderMmsPage.items,
+                olderMmsPage.hasMore,
+                ThreadPageMerger.OLDER_PAGE_SIZE
+            )
+        }) { res ->
+            isLoadingOlder = false
+            if (tid != thread) return@runBg
+            if (res.addedCount > 0) {
+                val firstPos = list.firstVisiblePosition
+                val firstTop = list.getChildAt(0)?.top ?: 0
+                list.transcriptMode = ListView.TRANSCRIPT_MODE_DISABLED
+
+                msgs = res.merged
+                hasMoreOlder = res.hasMoreOlder
+                adapter.notifyDataSetChanged()
+                list.setSelectionFromTop(firstPos + res.addedCount, firstTop)
+                list.transcriptMode = ListView.TRANSCRIPT_MODE_NORMAL
+
+                ThreadMemoryCache.put(tid, CachedThread(msgs, hasMoreOlder, memberNames))
+                if (searchQuery.isNotBlank()) recomputeMatches(jumpToLatest = false)
+                if (highlightMsgId > 0L) {
+                    val idx = msgs.indexOfFirst { (it is Msg && it.id == highlightMsgId) || (it is MmsMsg && it.id == highlightMsgId) }
+                    if (idx >= 0) {
+                        highlightActive = true
+                        adapter.notifyDataSetChanged()
+                        list.post { list.setSelection(idx) }
+                        main.removeCallbacks(clearHighlight)
+                        main.postDelayed(clearHighlight, 2200L)
+                    } else if (hasMoreOlder) {
+                        loadOlderMessages()
+                    }
+                }
+                loadAsyncMetadata(tid, msgs)
+            } else {
+                hasMoreOlder = res.hasMoreOlder
+            }
+        }
+    }
+
+    private fun loadAsyncMetadata(tid: Long, items: List<Any>) {
+        val metaGen = ++metaGeneration
+        val currentMemberNames = memberNames
+        runBg({
+            val app = applicationContext
+            val namesMap = HashMap<String, String>(currentMemberNames)
+            if (group) {
+                for (item in items) {
+                    if (item is MmsMsg) {
+                        val from = item.from
+                        if (!item.outgoing && from != null && !namesMap.containsKey(from)) {
+                            namesMap[from] = Names.of(app, from).first ?: from
+                        }
+                    }
+                }
+            }
+            val lastInSms = items.lastOrNull { it is Msg && !it.outgoing } as? Msg
+            val known = group || Names.info(app, address).name != null
+            val warn = if (lastInSms != null && !group) Assist.warning(app, address, lastInSms.body, known) else null
+            val lastIsIncoming = items.lastOrNull().let { it is Msg && !it.outgoing }
+            val sugg = if (lastIsIncoming) Assist.suggestions(app, lastInSms?.body) else emptyList()
+            AsyncMetaResult(warn, sugg, namesMap)
+        }) { meta ->
+            if (metaGen != metaGeneration || tid != thread) return@runBg
+            if (meta.resolvedMemberNames != memberNames) {
+                memberNames = meta.resolvedMemberNames
+                adapter.notifyDataSetChanged()
+                ThreadMemoryCache.put(tid, CachedThread(msgs, hasMoreOlder, memberNames))
+            }
+            if (meta.warn != lastWarnText) {
+                lastWarnText = meta.warn
+                warnBox.text = meta.warn ?: ""
+                warnBox.visibility = if (meta.warn != null) View.VISIBLE else View.GONE
+            }
+            if (meta.sugg != lastSuggestions) {
+                lastSuggestions = meta.sugg
+                suggestBox.removeAllViews()
+                if (input.text.isEmpty()) {
+                    for (q in meta.sugg) {
+                        suggestBox.addView(
+                            text(q, 13f, col(R.color.emerald), true).apply {
+                                background = round(col(R.color.tonal), 16f, col(R.color.line))
+                                setPadding(px(14), px(7), px(14), px(7))
+                                setOnClickListener { input.setText(q); input.setSelection(q.length); suggestBox.removeAllViews() }
+                            }.press(16f),
+                            LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun scheduleDeferredMarkRead(tid: Long, items: List<Any>) {
+        if (markedReadForThread == tid && !hasUnreadIn(items)) return
+        markedReadForThread = tid
+        list.post {
+            if (isFinishing || isDestroyed || tid != thread) return@post
+            Sahl.io.execute {
+                val app = applicationContext
+                observerGuard.beginSelfWrite(SystemClock.elapsedRealtime())
+                val changed = try {
+                    Sms.markReadCount(app, tid) > 0
+                } catch (_: Exception) {
+                    false
+                }
+                observerGuard.finishSelfWrite(SystemClock.elapsedRealtime(), changed)
             }
         }
     }
@@ -727,6 +980,7 @@ class ThreadActivity : SahlActivity() {
                         negativeText = getString(R.string.cancel),
                         dangerPositive = true,
                         onPositive = {
+                            ThreadMemoryCache.invalidate(thread)
                             runBg({ Sms.deleteThread(applicationContext, thread) }) { finish() }
                         }
                     )
