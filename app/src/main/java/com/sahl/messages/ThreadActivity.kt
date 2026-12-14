@@ -86,7 +86,7 @@ class ThreadActivity : SahlActivity() {
     private var metaGeneration = 0
     private var hasMoreOlder = false
     private var isLoadingOlder = false
-    private val spinnerController = LoadingSpinnerController(LoadingSpinnerController.SPINNER_DELAY_MS)
+    private val spinnerController = LoadingSpinnerController(500L)
     private var lastWarnText: String? = null
     private var lastSuggestions: List<String> = emptyList()
     private var markedReadForThread = -1L
@@ -121,11 +121,13 @@ class ThreadActivity : SahlActivity() {
         thread = intent.getLongExtra("thread", 0L)
         members = address.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
-        // Immediate non-blocking render from memory cache; full lookup runs asynchronously below.
+        // Immediate non-blocking render from memory cache or inbox intent extras; full lookup runs asynchronously below.
         val cachedInfo = if (group) null else Names.cachedInfo(address)
-        val initialName = if (group) Sms.groupName(this, members, lookupContacts = false) else cachedInfo?.name
+        val intentName = intent.getStringExtra("cached_name")?.takeIf { it.isNotBlank() }
+        val intentSaved = intent.getBooleanExtra("cached_saved", false)
+        val initialName = if (group) Sms.groupName(this, members, lookupContacts = false) else (cachedInfo?.name ?: intentName)
         resolvedName = initialName
-        isSavedContact = group || (cachedInfo?.saved == true)
+        isSavedContact = group || (cachedInfo?.saved == true) || intentSaved
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(col(R.color.bg)) }
         val hdr = header(initialName ?: address, true, listOf(
@@ -436,15 +438,14 @@ class ThreadActivity : SahlActivity() {
         } else {
             hideLoadingSpinner()
         }
-        Sahl.io.execute {
+        ThreadUrgentLoader.executor.execute {
+            try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE)
+            } catch (_: Throwable) { }
             val app = applicationContext
             try {
-                // 1. SMS-first fast path: emit bounded SMS page immediately without waiting on MMS queries.
-                val smsPage = try {
-                    Sms.messagesPage(app, tid, ThreadPageMerger.INITIAL_PAGE_SIZE)
-                } catch (_: Throwable) {
-                    Sms.SmsPage(emptyList(), false)
-                }
+                // 1. SMS-first fast path (joins tap-time prefetch if already in flight) without waiting on Sahl.io or MMS.
+                val smsPage = ThreadUrgentLoader.fetchSmsFirstPage(app, tid, ThreadPageMerger.INITIAL_PAGE_SIZE)
                 val smsPassHadMessages = smsPage.items.isNotEmpty()
                 if (gen != loadGeneration || tid != thread) return@execute
 

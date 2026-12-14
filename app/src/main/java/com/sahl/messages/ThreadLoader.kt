@@ -56,7 +56,7 @@ class ThreadCache(private val maxThreads: Int = 15) {
 
 /** Shared application-wide in-memory cache of the last 15 opened threads. */
 object ThreadMemoryCache {
-    private val cache = ThreadCache(15)
+    private val cache = ThreadCache(36)
 
     fun contains(threadId: Long): Boolean = cache.contains(threadId)
     fun get(threadId: Long): CachedThread? = cache.get(threadId)
@@ -76,7 +76,7 @@ object ThreadPrewarmer {
     val executor: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "sahl-thread-prewarm").apply {
             isDaemon = true
-            priority = Thread.MIN_PRIORITY
+            priority = Thread.NORM_PRIORITY - 1
         }
     }
 
@@ -345,5 +345,67 @@ class LoadingSpinnerController(private val delayMs: Long = SPINNER_DELAY_MS) {
 
     fun onLoadError() {
         onLoadFinished()
+    }
+}
+
+/** Dedicated high-priority executor + tap-time prefetcher isolated from heavy inbox work on Sahl.io. */
+object ThreadUrgentLoader {
+    private data class InflightEntry(
+        val future: java.util.concurrent.Future<Sms.SmsPage>,
+        val startedAtMs: Long
+    )
+
+    val executor: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newFixedThreadPool(3) { r ->
+        Thread(r, "sahl-thread-urgent").apply {
+            isDaemon = true
+            priority = Thread.NORM_PRIORITY + 1
+        }
+    }
+
+    private val inflight = java.util.concurrent.ConcurrentHashMap<Long, InflightEntry>()
+
+    fun prefetchSms(
+        context: android.content.Context,
+        threadId: Long,
+        limit: Int = ThreadPageMerger.INITIAL_PAGE_SIZE
+    ) {
+        if (threadId <= 0L || ThreadMemoryCache.contains(threadId)) return
+        val now = System.currentTimeMillis()
+        val existing = inflight[threadId]
+        if (existing != null && !existing.future.isDone && now - existing.startedAtMs < 2000L) return
+        val app = context.applicationContext
+        val future = executor.submit<Sms.SmsPage> {
+            try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE)
+            } catch (_: Throwable) { }
+            try {
+                val page = Sms.messagesPage(app, threadId, limit)
+                if (page.items.isNotEmpty()) {
+                    ThreadMemoryCache.putIfAbsent(threadId, CachedThread(page.items, page.hasMore))
+                }
+                page
+            } catch (_: Throwable) {
+                Sms.SmsPage(emptyList(), false)
+            }
+        }
+        inflight[threadId] = InflightEntry(future, now)
+    }
+
+    fun fetchSmsFirstPage(
+        context: android.content.Context,
+        threadId: Long,
+        limit: Int = ThreadPageMerger.INITIAL_PAGE_SIZE
+    ): Sms.SmsPage {
+        val entry = inflight.remove(threadId)
+        if (entry != null && System.currentTimeMillis() - entry.startedAtMs < 2000L) {
+            try {
+                return entry.future.get(1500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: Throwable) { }
+        }
+        return try {
+            Sms.messagesPage(context.applicationContext, threadId, limit)
+        } catch (_: Throwable) {
+            Sms.SmsPage(emptyList(), false)
+        }
     }
 }

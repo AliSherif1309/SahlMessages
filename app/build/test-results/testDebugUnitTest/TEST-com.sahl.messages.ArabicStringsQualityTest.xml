@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.sahl.messages.ArabicStringsQualityTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-14T18:40:29" hostname="ALY_SHERIF_ASTE" time="0.148">
+  <properties/>
+  <testcase name="standardSahlLabels" classname="com.sahl.messages.ArabicStringsQualityTest" time="0.09"/>
+  <testcase name="orthographyAndPunctuation" classname="com.sahl.messages.ArabicStringsQualityTest" time="0.018"/>
+  <testcase name="parityAndFormatting" classname="com.sahl.messages.ArabicStringsQualityTest" time="0.039"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

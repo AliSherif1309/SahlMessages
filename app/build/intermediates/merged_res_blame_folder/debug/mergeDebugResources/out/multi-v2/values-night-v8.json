@@ -1,0 +1,83 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.sahl.messages.app-mergeDebugResources-2:/values-night-v8/values-night-v8.xml",
+            "map": [
+                {
+                    "source": "D:\\Sahl_Apps\\SahlMessages\\app\\src\\main\\res\\values-night\\colors.xml",
+                    "from": {
+                        "startLines": "-1,-1,-1,15,16,-1,-1,-1,-1,-1,-1,-1,-1,-1,13,14",
+                        "startColumns": "-1,-1,-1,4,4,-1,-1,-1,-1,-1,-1,-1,-1,-1,4,4",
+                        "startOffsets": "-1,-1,-1,596,641,-1,-1,-1,-1,-1,-1,-1,-1,-1,510,553",
+                        "endColumns": "-1,-1,-1,43,43,-1,-1,-1,-1,-1,-1,-1,-1,-1,41,41",
+                        "endOffsets": "-1,-1,-1,635,680,-1,-1,-1,-1,-1,-1,-1,-1,-1,547,590"
+                    },
+                    "to": {
+                        "startLines": "2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17",
+                        "startColumns": "4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4",
+                        "startOffsets": "55,92,131,172,216,260,302,349,388,427,464,507,545,584,624,666",
+                        "endColumns": "36,38,40,43,43,41,46,38,38,36,42,37,38,39,41,41",
+                        "endOffsets": "87,126,167,211,255,297,344,383,422,459,502,540,579,619,661,703"
+                    }
+                },
+                {
+                    "source": "D:\\Sahl_Apps\\SahlMessages\\app\\src\\main\\res\\values-night\\themes.xml",
+                    "from": {
+                        "startLines": "-1",
+                        "startColumns": "-1",
+                        "startOffsets": "-1"
+                    },
+                    "to": {
+                        "startLines": "18",
+                        "startColumns": "4",
+                        "startOffsets": "708",
+                        "endLines": "23",
+                        "endColumns": "12",
+                        "endOffsets": "1047"
+                    }
+                }
+            ]
+        },
+        {
+            "outputFile": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-mergeDebugResources-2:\\values-night-v8\\values-night-v8.xml",
+            "map": [
+                {
+                    "source": "D:\\Sahl_Apps\\SahlMessages\\app\\src\\main\\res\\values-night\\colors.xml",
+                    "from": {
+                        "startLines": "4,7,11,1,2,3,9,12,10,6,5,8",
+                        "startColumns": "4,4,4,4,4,4,4,4,4,4,4,4",
+                        "startOffsets": "148,265,430,17,60,108,346,472,386,226,186,305",
+                        "endColumns": "36,38,40,41,46,38,38,36,42,37,38,39",
+                        "endOffsets": "180,299,466,54,102,142,380,504,424,259,220,340"
+                    },
+                    "to": {
+                        "startLines": "2,3,4,5,6,7,8,9,10,11,12,13",
+                        "startColumns": "4,4,4,4,4,4,4,4,4,4,4,4",
+                        "startOffsets": "55,92,131,172,214,261,300,339,376,419,457,496",
+                        "endColumns": "36,38,40,41,46,38,38,36,42,37,38,39",
+                        "endOffsets": "87,126,167,209,256,295,334,371,414,452,491,531"
+                    }
+                },
+                {
+                    "source": "D:\\Sahl_Apps\\SahlMessages\\app\\src\\main\\res\\values-night\\themes.xml",
+                    "from": {
+                        "startLines": "1",
+                        "startColumns": "4",
+                        "startOffsets": "17",
+                        "endLines": "6",
+                        "endColumns": "12",
+                        "endOffsets": "361"
+                    },
+                    "to": {
+                        "startLines": "14",
+                        "startColumns": "4",
+                        "startOffsets": "536",
+                        "endLines": "19",
+                        "endColumns": "12",
+                        "endOffsets": "875"
+                    }
+                }
+            ]
+        }
+    ]
+}

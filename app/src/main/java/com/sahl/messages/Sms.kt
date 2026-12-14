@@ -237,6 +237,9 @@ object Sms {
 
     data class SmsPage(val items: List<Msg>, val hasMore: Boolean)
 
+    @Volatile
+    private var smsSortLimitSupported: Boolean? = null
+
     fun messagesPage(
         c: Context,
         threadId: Long,
@@ -266,7 +269,22 @@ object Sms {
         }
         val sortOrder = "${Telephony.Sms.DATE} DESC, ${Telephony.Sms._ID} DESC"
         val queryLimit = limit + 1 + excludeIds.size
-        val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val cursor = (if (smsSortLimitSupported != false) {
+            try {
+                c.contentResolver.query(
+                    Telephony.Sms.CONTENT_URI,
+                    projection,
+                    selection,
+                    args,
+                    "$sortOrder LIMIT $queryLimit"
+                )?.also { smsSortLimitSupported = true }
+            } catch (_: Throwable) {
+                smsSortLimitSupported = false
+                null
+            }
+        } else {
+            null
+        }) ?: (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
                 val queryArgs = Bundle().apply {
                     putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
@@ -280,7 +298,7 @@ object Sms {
             }
         } else {
             null
-        } ?: c.contentResolver.query(Telephony.Sms.CONTENT_URI, projection, selection, args, sortOrder)
+        }) ?: c.contentResolver.query(Telephony.Sms.CONTENT_URI, projection, selection, args, sortOrder)
         cursor?.use {
             while (it.moveToNext() && out.size <= limit) {
                 val id = it.getLong(0)

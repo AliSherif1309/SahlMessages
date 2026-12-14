@@ -1,0 +1,399 @@
+-- Merging decision tree log ---
+manifest
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:2:1-131:12
+INJECTED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:2:1-131:12
+INJECTED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:2:1-131:12
+INJECTED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:2:1-131:12
+	package
+		INJECTED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml
+	android:versionName
+		INJECTED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml
+	android:versionCode
+		INJECTED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml
+	xmlns:android
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:2:11-69
+permission#com.sahl.permission.UNION
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:5:5-126
+	android:label
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:5:58-87
+	android:protectionLevel
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:5:88-123
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:5:17-57
+uses-permission#com.sahl.permission.UNION
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:6:5-65
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:6:22-62
+uses-permission#android.permission.USE_BIOMETRIC
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:8:5-72
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:8:22-69
+uses-feature#android.hardware.telephony
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:9:5-88
+	android:required
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:9:61-85
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:9:19-60
+uses-permission#android.permission.READ_SMS
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:10:5-67
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:10:22-64
+uses-permission#android.permission.SEND_SMS
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:11:5-67
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:11:22-64
+uses-permission#android.permission.RECEIVE_SMS
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:12:5-70
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:12:22-67
+uses-permission#android.permission.RECEIVE_MMS
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:13:5-70
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:13:22-67
+uses-permission#android.permission.RECEIVE_WAP_PUSH
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:14:5-75
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:14:22-72
+uses-permission#android.permission.READ_CONTACTS
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:15:5-72
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:15:22-69
+uses-permission#android.permission.READ_PHONE_STATE
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:16:5-75
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:16:22-72
+uses-permission#android.permission.POST_NOTIFICATIONS
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:17:5-77
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:17:22-74
+uses-permission#android.permission.INTERNET
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:18:5-67
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:18:22-64
+queries
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:20:5-41:15
+intent#action:name:com.sahl.action.UNION_APP
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:21:9-77
+action#com.sahl.action.UNION_APP
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:21:17-68
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:21:25-65
+package#com.sahl.tasks
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:22:9-50
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:22:18-47
+package#com.sahl.voice
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:23:9-50
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:23:18-47
+package#com.sahl.qibla
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:24:9-50
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:24:18-47
+package#com.sahl.sync
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:25:9-49
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:25:18-46
+package#com.sahl.home
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:26:9-49
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:26:18-46
+package#com.aly.sahlpdf
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:27:9-51
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:27:18-48
+package#com.sahl.pdf
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:28:9-48
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:28:18-45
+package#com.aly.trueqibla
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:29:9-53
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:29:18-50
+package#com.aly.sahlsync
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:30:9-52
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:30:18-49
+package#com.sahl.adhan
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:31:9-50
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:31:18-47
+package#com.sahl.files
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:32:9-50
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:32:18-47
+package#com.sahl.gallery
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:33:9-52
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:33:18-49
+package#com.sahl.camera
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:34:9-51
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:34:18-48
+package#com.sahl.contacts
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:35:9-53
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:35:18-50
+package#com.sahl.phone
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:36:9-50
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:36:18-47
+package#com.sahl.tools
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:37:9-50
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:37:18-47
+provider
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:38:9-67
+	android:authorities
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:38:19-64
+intent#action:name:com.sahl.phone.action.CALL
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:40:9-78
+action#com.sahl.phone.action.CALL
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:40:17-69
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:40:25-66
+application
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:43:5-130:19
+INJECTED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:43:5-130:19
+	android:extractNativeLibs
+		INJECTED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml
+	android:supportsRtl
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:46:9-35
+	android:label
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:44:9-41
+	android:roundIcon
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:45:44-89
+	android:icon
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:45:9-43
+	android:theme
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:47:9-41
+meta-data#com.google.android.gms.car.application
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:49:9-51:59
+	android:resource
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:51:13-56
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:50:13-66
+activity#com.sahl.messages.MainActivity
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:53:9-65:20
+	android:launchMode
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:53:72-103
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:53:48-71
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:53:19-47
+intent-filter#action:name:android.intent.action.MAIN+category:name:android.intent.category.APP_MESSAGING+category:name:android.intent.category.LAUNCHER
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:54:13-58:29
+action#android.intent.action.MAIN
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:55:17-69
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:55:25-66
+category#android.intent.category.LAUNCHER
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:56:17-77
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:56:27-74
+category#android.intent.category.APP_MESSAGING
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:57:17-82
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:57:27-79
+intent-filter#action:name:com.sahl.action.UNION_APP+category:name:android.intent.category.DEFAULT
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:59:13-62:29
+category#android.intent.category.DEFAULT
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:61:17-76
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:61:27-73
+meta-data#com.sahl.union.short_label
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:63:13-116
+	android:resource
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:63:66-113
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:63:24-65
+meta-data#com.sahl.union.order
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:64:13-81
+	android:value
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:64:60-78
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:64:24-59
+activity#com.sahl.messages.ThreadActivity
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:67:9-70:20
+	android:windowSoftInputMode
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:67:74-116
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:67:50-73
+	android:permission
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:68:13-59
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:67:19-49
+intent-filter#action:name:com.sahl.messages.action.OPEN+category:name:android.intent.category.DEFAULT
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:69:13-158
+action#com.sahl.messages.action.OPEN
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:69:28-83
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:69:36-80
+activity#com.sahl.messages.ComposeActivity
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:73:9-89:20
+	android:windowSoftInputMode
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:73:75-117
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:73:51-74
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:73:19-50
+intent-filter#action:name:android.intent.action.SEND+action:name:android.intent.action.SENDTO+category:name:android.intent.category.BROWSABLE+category:name:android.intent.category.DEFAULT+data:scheme:mms+data:scheme:mmsto+data:scheme:sms+data:scheme:smsto
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:74:13-83:29
+action#android.intent.action.SEND
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:75:17-69
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:75:25-66
+action#android.intent.action.SENDTO
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:76:17-71
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:76:25-68
+category#android.intent.category.BROWSABLE
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:78:17-78
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:78:27-75
+data
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:79:17-46
+	android:scheme
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:79:23-43
+	android:mimeType
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:87:23-52
+intent-filter#action:name:android.intent.action.SEND+category:name:android.intent.category.DEFAULT+data:mimeType:text/plain
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:84:13-88:29
+activity#com.sahl.messages.SettingsActivity
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:91:9-79
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:91:52-76
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:91:19-51
+activity#com.sahl.messages.StarredActivity
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:92:9-78
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:92:51-75
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:92:19-50
+activity#com.sahl.messages.ScheduledActivity
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:93:9-80
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:93:53-77
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:93:19-52
+activity#com.sahl.messages.SpamRulesActivity
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:94:9-80
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:94:53-77
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:94:19-52
+provider#com.sahl.messages.UnionProvider
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:96:9-97:90
+	android:readPermission
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:97:37-87
+	android:authorities
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:96:49-94
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:97:13-36
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:96:19-48
+activity#com.sahl.messages.CrashActivity
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:98:9-101
+	android:process
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:98:74-98
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:98:49-73
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:98:19-48
+receiver#com.sahl.messages.SmsDeliverReceiver
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:100:9-103:20
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:100:54-77
+	android:permission
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:101:13-66
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:100:19-53
+intent-filter#action:name:android.provider.Telephony.SMS_DELIVER
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:102:13-108
+action#android.provider.Telephony.SMS_DELIVER
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:102:28-92
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:102:36-89
+receiver#com.sahl.messages.MmsDeliverReceiver
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:104:9-110:20
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:104:54-77
+	android:permission
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:105:13-71
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:104:19-53
+intent-filter#action:name:android.provider.Telephony.WAP_PUSH_DELIVER+data:mimeType:application/vnd.wap.mms-message
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:106:13-109:29
+action#android.provider.Telephony.WAP_PUSH_DELIVER
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:107:17-86
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:107:25-83
+service#com.sahl.messages.HeadlessSmsSendService
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:111:9-121:19
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:111:57-80
+	android:permission
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:112:13-77
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:111:18-56
+intent-filter#action:name:android.intent.action.RESPOND_VIA_MESSAGE+category:name:android.intent.category.DEFAULT+data:scheme:mms+data:scheme:mmsto+data:scheme:sms+data:scheme:smsto
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:113:13-120:29
+action#android.intent.action.RESPOND_VIA_MESSAGE
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:114:17-84
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:114:25-81
+receiver#com.sahl.messages.SentReceiver
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:122:9-75
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:122:48-72
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:122:19-47
+receiver#com.sahl.messages.DeliveredReceiver
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:123:9-80
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:123:53-77
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:123:19-52
+receiver#com.sahl.messages.ScheduledReceiver
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:124:9-80
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:124:53-77
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:124:19-52
+receiver#com.sahl.messages.MmsDownloadedReceiver
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:125:9-84
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:125:57-81
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:125:19-56
+receiver#com.sahl.messages.MmsSentReceiver
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:126:9-78
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:126:51-75
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:126:19-50
+provider#com.sahl.messages.MmsFileProvider
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:127:9-128:75
+	android:grantUriPermissions
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:128:38-72
+	android:authorities
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:127:51-99
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:128:13-37
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:127:19-50
+receiver#com.sahl.messages.ActionReceiver
+ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:129:9-77
+	android:exported
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:129:50-74
+	android:name
+		ADDED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml:129:19-49
+uses-sdk
+INJECTED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml
+INJECTED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml
+	android:targetSdkVersion
+		INJECTED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml
+	android:minSdkVersion
+		INJECTED from D:\Sahl_Apps\SahlMessages\app\src\main\AndroidManifest.xml

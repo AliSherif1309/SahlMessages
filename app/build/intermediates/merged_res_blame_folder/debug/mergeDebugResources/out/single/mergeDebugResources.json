@@ -1,0 +1,234 @@
+[
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_qr.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_qr.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_mic.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_mic.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_check.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_check.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_bell.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_bell.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_sahl_fg.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_sahl_fg.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_history.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_history.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_people.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_people.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_moon.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_moon.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_label.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_label.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_block.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_block.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_share.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_share.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_lock.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_lock.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\font_thmanyah_bold.otf.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\font\\thmanyah_bold.otf"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_cake.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_cake.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_sahl_notif.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_sahl_notif.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_copy.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_copy.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\mipmap-anydpi-v26_ic_launcher_round.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\mipmap-anydpi-v26\\ic_launcher_round.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_close.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_close.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_backspace.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_backspace.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_sahl_mono.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_sahl_mono.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_launcher_fg.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_launcher_fg.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_work.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_work.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\raw_sahl_chime.wav.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\raw\\sahl_chime.wav"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_add.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_add.xml"
+    },
+    {
+        "merged": "com.sahl.messages.app-debug-4:/drawable_bg_sahl_notif_card.xml.flat",
+        "source": "com.sahl.messages.app-main-6:/drawable/bg_sahl_notif_card.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_back.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_back.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_arrow_in.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_arrow_in.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_star.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_star.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_visibility_off.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_visibility_off.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\xml_automotive_app_desc.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\xml\\automotive_app_desc.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_call.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_call.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_sahl_bg.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_sahl_bg.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_tune.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_tune.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_mail.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_mail.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_send.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_send.xml"
+    },
+    {
+        "merged": "com.sahl.messages.app-debug-4:/drawable_bg_sahl_notif_inner_panel.xml.flat",
+        "source": "com.sahl.messages.app-main-6:/drawable/bg_sahl_notif_inner_panel.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_star_border.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_star_border.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_person_add.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_person_add.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_more.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_more.xml"
+    },
+    {
+        "merged": "com.sahl.messages.app-debug-4:/layout_sahl_notif_otp_expanded.xml.flat",
+        "source": "com.sahl.messages.app-main-6:/layout/sahl_notif_otp_expanded.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_delete.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_delete.xml"
+    },
+    {
+        "merged": "com.sahl.messages.app-debug-4:/layout_sahl_notif_otp_collapsed.xml.flat",
+        "source": "com.sahl.messages.app-main-6:/layout/sahl_notif_otp_collapsed.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\mipmap-anydpi-v26_ic_launcher.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\mipmap-anydpi-v26\\ic_launcher.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\raw_sahl_messages_chime.wav.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\raw\\sahl_messages_chime.wav"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_chat.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_chat.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_call_missed.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_call_missed.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_call_end.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_call_end.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_note.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_note.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\font_thmanyah_regular.ttf.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\font\\thmanyah_regular.ttf"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_search.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_search.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_dialpad.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_dialpad.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_bluetooth.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_bluetooth.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_arrow_out.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_arrow_out.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\font_thmanyah.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\font\\thmanyah.xml"
+    },
+    {
+        "merged": "com.sahl.messages.app-debug-4:/drawable_bg_sahl_notif_pill_gold.xml.flat",
+        "source": "com.sahl.messages.app-main-6:/drawable/bg_sahl_notif_pill_gold.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_pause.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_pause.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_edit.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_edit.xml"
+    },
+    {
+        "merged": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-debug-4:\\drawable_ic_volume.xml.flat",
+        "source": "C:\\Users\\Aly\\.gradle\\daemon\\8.7\\com.sahl.messages.app-main-6:\\drawable\\ic_volume.xml"
+    }
+]

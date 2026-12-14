@@ -70,6 +70,7 @@ class MainActivity : SahlActivity() {
     private val prewarmGeneration = java.util.concurrent.atomic.AtomicInteger(0)
     private var prewarmFuture: java.util.concurrent.Future<*>? = null
     private var prewarmPostRunnable: Runnable? = null
+    private var lastPrewarmIds: List<Long> = emptyList()
     private var isActivityStarted = false
 
     private val perms = arrayOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS,
@@ -143,6 +144,14 @@ class MainActivity : SahlActivity() {
         list = ListView(this).apply {
             divider = null; selector = android.graphics.drawable.ColorDrawable(0); clipToPadding = false; setPadding(0, 0, 0, px(96))
             adapter = this@MainActivity.adapter
+            setOnScrollListener(object : AbsListView.OnScrollListener {
+                override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) {
+                    if (scrollState == AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
+                        scheduleVisiblePrewarm()
+                    }
+                }
+                override fun onScroll(view: AbsListView?, first: Int, visible: Int, total: Int) {}
+            })
         }
         body.addView(list, FrameLayout.LayoutParams(-1, -1))
         val ar = resources.configuration.locales[0].language == "ar"
@@ -349,7 +358,6 @@ class MainActivity : SahlActivity() {
     }
 
     private fun load() {
-        cancelPrewarm()
         val cached = readCache()
         if (all.isEmpty() && cached.isNotEmpty()) {
             all = cached
@@ -485,31 +493,53 @@ class MainActivity : SahlActivity() {
         prewarmPostRunnable = null
         prewarmFuture?.cancel(true)
         prewarmFuture = null
+        lastPrewarmIds = emptyList()
+    }
+
+    private fun scheduleVisiblePrewarm() {
+        if (!isActivityStarted || isFinishing || isDestroyed || shown.isEmpty() || !::list.isInitialized) return
+        val first = (list.firstVisiblePosition - 2).coerceAtLeast(0)
+        val last = (list.lastVisiblePosition + 6).coerceAtMost(shown.lastIndex)
+        if (first > last) return
+        val ids = ArrayList<Long>(last - first + 1)
+        for (i in first..last) {
+            val tid = shown[i].threadId
+            if (tid > 0L) ids.add(tid)
+        }
+        submitPrewarmIds(ids, maxThreads = 16)
     }
 
     private fun schedulePrewarm(conversations: List<Conversation>) {
-        if (!isActivityStarted || isFinishing || isDestroyed || folder != 0 || query.isNotBlank() || conversations.isEmpty()) {
+        if (!isActivityStarted || isFinishing || isDestroyed || query.isNotBlank() || conversations.isEmpty()) {
             return
         }
-        cancelPrewarm()
         val topThreadIds = conversations.asSequence()
             .map { it.threadId }
             .filter { it > 0L }
             .distinct()
-            .take(ThreadPrewarmer.DEFAULT_MAX_THREADS)
+            .take(20)
             .toList()
-        if (topThreadIds.isEmpty()) return
+        submitPrewarmIds(topThreadIds, maxThreads = 20)
+    }
+
+    private fun submitPrewarmIds(candidateIds: List<Long>, maxThreads: Int) {
+        if (candidateIds.isEmpty()) return
+        val pending = ThreadPrewarmer.selectThreadsToWarm(candidateIds, ThreadMemoryCache.cache(), maxThreads)
+        if (pending.isEmpty()) return
+        if (prewarmFuture?.isDone == false && pending == lastPrewarmIds) return
+        cancelPrewarm()
+        lastPrewarmIds = pending
 
         val gen = prewarmGeneration.get()
         val postRunnable = Runnable {
             prewarmPostRunnable = null
             if (gen != prewarmGeneration.get() || !isActivityStarted || isFinishing || isDestroyed) return@Runnable
-            val targets = ThreadPrewarmer.selectThreadsToWarm(topThreadIds, ThreadMemoryCache.cache())
+            val targets = ThreadPrewarmer.selectThreadsToWarm(pending, ThreadMemoryCache.cache(), maxThreads)
             if (targets.isEmpty()) return@Runnable
             val app = applicationContext
             prewarmFuture = ThreadPrewarmer.executor.submit {
                 try {
-                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_LESS_FAVORABLE)
                 } catch (_: Throwable) { }
                 ThreadPrewarmer.warmThreads(
                     threadIds = targets,
@@ -517,7 +547,7 @@ class MainActivity : SahlActivity() {
                     isCancelled = {
                         gen != prewarmGeneration.get() || !isActivityStarted || isFinishing || isDestroyed || Thread.currentThread().isInterrupted
                     },
-                    maxThreads = ThreadPrewarmer.DEFAULT_MAX_THREADS,
+                    maxThreads = maxThreads,
                     messagesPerThread = ThreadPrewarmer.DEFAULT_MESSAGES_PER_THREAD
                 ) { tid, limit ->
                     val page = Sms.messagesPage(app, tid, limit)
@@ -644,18 +674,25 @@ class MainActivity : SahlActivity() {
     private fun markReadLocally(threadIds: Set<Long>) {
         var changed = false
         all = all.map { if (it.threadId in threadIds && it.unread > 0) { changed = true; it.copy(unread = 0) } else it }
-        if (changed) { renderChips(); filter(); saveCache(all) }
+        if (changed) {
+            renderChips(); filter()
+            val snap = all
+            runBg(work = { saveCache(snap) })
+        }
     }
 
     private fun open(cv: Conversation) {
-        if (cv.unread > 0 && Sms.isDefault(this)) markReadLocally(cv.threadId)
+        ThreadUrgentLoader.prefetchSms(applicationContext, cv.threadId)
         val i = Intent(this, ThreadActivity::class.java).putExtra("thread", cv.threadId)
             .putExtra("address", if (cv.group) cv.members.joinToString(",") else cv.address)
+            .putExtra("cached_name", cv.name)
+            .putExtra("cached_saved", cv.saved)
         searchMatches[cv.threadId]?.let { (msgId, _) ->
             i.putExtra("highlight_msg_id", msgId)
             if (query.isNotBlank()) i.putExtra("search_query", query)
         }
         startActivity(i)
+        if (cv.unread > 0 && Sms.isDefault(this)) markReadLocally(cv.threadId)
     }
 
     private fun syncSelectionChrome() {

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.sahl.messages.ThreadLoaderTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-12-14T18:40:29" hostname="ALY_SHERIF_ASTE" time="0.017">
+  <properties/>
+  <testcase name="observerGuard_suppressesSelfTriggeredBulkReload_butAllowsSpecificIncomingRow" classname="com.sahl.messages.ThreadLoaderTest" time="0.0"/>
+  <testcase name="mergeSmsFirstPass_emitsSmsImmediatelyOnColdOpen_thenMergesAsyncMmsWithoutChurn" classname="com.sahl.messages.ThreadLoaderTest" time="0.005"/>
+  <testcase name="mergeOlderPage_prependsWithoutDuplicates_andUpdatesHasMore" classname="com.sahl.messages.ThreadLoaderTest" time="0.001"/>
+  <testcase name="threadCache_hitsAndEvictsLeastRecentlyUsedBeyond15" classname="com.sahl.messages.ThreadLoaderTest" time="0.003"/>
+  <testcase name="threadPrewarmer_warmsTop10UncachedThreadsWith40Messages_andSkipsAlreadyCached" classname="com.sahl.messages.ThreadLoaderTest" time="0.004"/>
+  <testcase name="threadPrewarmer_respectsCancellation_andDoesNotOverwriteExistingCacheEntry" classname="com.sahl.messages.ThreadLoaderTest" time="0.001"/>
+  <testcase name="loadingSpinnerController_uses350msThreshold_suppressesWhenCached_andAlwaysHidesOnFinishOrError" classname="com.sahl.messages.ThreadLoaderTest" time="0.0"/>
+  <testcase name="mergeInitialPage_boundsToLatest50_andMergesSmsAndMmsChronologically" classname="com.sahl.messages.ThreadLoaderTest" time="0.001"/>
+  <testcase name="oldestBoundaryHelpers_captureTiedTimestampIds" classname="com.sahl.messages.ThreadLoaderTest" time="0.0"/>
+  <testcase name="mergeRefresh_preservesOlderPaginatedItems_whileUpdatingLatestWindow" classname="com.sahl.messages.ThreadLoaderTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.sahl.messages.MessagesToolsHubTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-14T18:40:29" hostname="ALY_SHERIF_ASTE" time="0.021">
+  <properties/>
+  <testcase name="transientCacheDraftsUpdateAndNotificationKeysAreExcluded" classname="com.sahl.messages.MessagesToolsHubTest" time="0.015"/>
+  <testcase name="rejectsCorruptedWrongAppIdUnsupportedSchemaAndEmptyWithoutMutatingPrefs" classname="com.sahl.messages.MessagesToolsHubTest" time="0.004"/>
+  <testcase name="roundTripPreservesAllPreferenceTypesAndMessagesKeys" classname="com.sahl.messages.MessagesToolsHubTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
