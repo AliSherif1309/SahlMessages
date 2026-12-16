@@ -198,4 +198,13 @@
     <string name="union_short_sync">Sync</string>
     <string name="union_empty">No other Sahl apps installed</string>
     <string name="otp_badge">OTP</string>
+    <string name="calendar_title">Calendar</string>
+    <string name="calendar_reset">Reset</string>
+    <string name="calendar_jump">Jump to day</string>
+    <string name="calendar_filter">Filter by day</string>
+    <string name="calendar_no_chats">No conversations on this day</string>
+    <plurals name="calendar_day_chats">
+        <item quantity="one">%d conversation</item>
+        <item quantity="other">%d conversations</item>
+    </plurals>
 </resources>

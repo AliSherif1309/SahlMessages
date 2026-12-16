@@ -18,4 +18,7 @@
     <color name="warn_fg">#8A5A00</color>
     <color name="danger_bg">#FDEAEA</color>
     <color name="danger_fg">#A82424</color>
+    <color name="day_card">#EDF4F1</color>
+    <color name="day_pill_bg">#E0ECE7</color>
+    <color name="day_pill_border">#C3DAD1</color>
 </resources>

@@ -50,6 +50,7 @@ class ThreadActivity : SahlActivity() {
     private var thread = 0L
     private lateinit var address: String
     private lateinit var list: ListView
+    private lateinit var stickyDayPill: TextView
     private lateinit var loadingSpinner: ProgressBar
     private lateinit var input: EditText
     private lateinit var simChip: TextView
@@ -185,16 +186,25 @@ class ThreadActivity : SahlActivity() {
 
         list = ListView(this).apply {
             divider = null; selector = ColorDrawable(0); isStackFromBottom = true
-            transcriptMode = ListView.TRANSCRIPT_MODE_NORMAL; clipToPadding = false; setPadding(0, px(8), 0, px(8))
+            transcriptMode = ListView.TRANSCRIPT_MODE_NORMAL; clipToPadding = false; setPadding(0, px(38), 0, px(8))
             adapter = this@ThreadActivity.adapter
             setOnScrollListener(object : AbsListView.OnScrollListener {
                 override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) {}
                 override fun onScroll(view: AbsListView?, firstVisibleItem: Int, visibleItemCount: Int, totalItemCount: Int) {
+                    updateThreadStickyPill()
                     if (firstVisibleItem <= 5 && totalItemCount > 0 && hasMoreOlder && !isLoadingOlder && !spinnerController.isLoading) {
                         loadOlderMessages()
                     }
                 }
             })
+        }
+        stickyDayPill = text("", 12f, col(R.color.emerald), true).apply {
+            background = round(col(R.color.day_pill_bg), 16f, col(R.color.day_pill_border))
+            setPadding(px(14), px(5), px(14), px(5))
+            elevation = 2f * dp
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            visibility = View.GONE
         }
         loadingSpinner = ProgressBar(this).apply {
             isIndeterminate = true
@@ -202,6 +212,11 @@ class ThreadActivity : SahlActivity() {
         }
         val listContainer = FrameLayout(this).apply {
             addView(list, FrameLayout.LayoutParams(-1, -1))
+            addView(stickyDayPill, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = px(6)
+                marginStart = px(16)
+                marginEnd = px(16)
+            })
             addView(loadingSpinner, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         }
         root.addView(listContainer, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -1140,12 +1155,47 @@ class ThreadActivity : SahlActivity() {
 
     private fun loc() = resources.configuration.locales[0]
     private fun day(t: Long) = Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).toLocalDate()
-    private fun dayLabel(d: LocalDate): String {
-        val today = LocalDate.now()
-        return when (d) {
-            today -> getString(R.string.today)
-            today.minusDays(1) -> getString(R.string.yesterday)
-            else -> d.format(DateTimeFormatter.ofPattern(if (d.year == today.year) "EEEE, d MMMM" else "d MMMM yyyy", loc()))
+    private fun dayLabel(d: LocalDate): String =
+        SahlDates.formatDayPillLabel(
+            date = d,
+            today = LocalDate.now(),
+            todayLabel = getString(R.string.today),
+            yesterdayLabel = getString(R.string.yesterday),
+            locale = loc()
+        )
+
+    private fun updateThreadStickyPill() {
+        if (!::list.isInitialized || !::stickyDayPill.isInitialized) return
+        if (msgs.isEmpty()) {
+            stickyDayPill.visibility = View.GONE
+            return
+        }
+        val threshold = px(38)
+        var topPos = list.firstVisiblePosition.coerceIn(0, msgs.lastIndex)
+        for (i in 0 until list.childCount) {
+            val child = list.getChildAt(i) ?: continue
+            val pos = list.firstVisiblePosition + i
+            if (pos in msgs.indices && child.bottom > threshold) {
+                topPos = pos
+                break
+            }
+        }
+        val activeDay = day(dateOf(msgs[topPos]))
+        stickyDayPill.text = dayLabel(activeDay)
+        stickyDayPill.visibility = View.VISIBLE
+
+        for (i in 0 until list.childCount) {
+            val child = list.getChildAt(i) ?: continue
+            val pos = list.firstVisiblePosition + i
+            val sep = when (val tag = child.tag) {
+                is SmsHolder -> tag.dateSep
+                is MmsHolder -> tag.dateSep
+                else -> null
+            } ?: continue
+            if (sep.visibility == View.VISIBLE && pos in msgs.indices) {
+                val overlapsSticky = child.top < px(42) && day(dateOf(msgs[pos])) == activeDay
+                sep.alpha = if (overlapsSticky) 0f else 1f
+            }
         }
     }
     private fun time(t: Long) = Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm", loc()))
@@ -1246,11 +1296,18 @@ class ThreadActivity : SahlActivity() {
                 orientation = LinearLayout.VERTICAL
                 setPadding(px(12), px(2), px(12), px(2))
             }
-            val dateSep = text("", 12f, col(R.color.sub), true).apply {
-                gravity = Gravity.CENTER; setPadding(0, px(12), 0, px(8))
+            val dateSep = text("", 12f, col(R.color.emerald), true).apply {
+                background = round(col(R.color.day_pill_bg), 16f, col(R.color.day_pill_border))
+                setPadding(px(14), px(5), px(14), px(5))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 visibility = View.GONE
             }
-            outer.addView(dateSep, LinearLayout.LayoutParams(-1, -2))
+            outer.addView(dateSep, LinearLayout.LayoutParams(-2, -2).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = px(10)
+                bottomMargin = px(6)
+            })
 
             val small = 6f * dp
             val big = 20f * dp
@@ -1318,6 +1375,7 @@ class ThreadActivity : SahlActivity() {
             val showDate = p == 0 || day(dateOf(msgs[p - 1])) != day(m.date)
             if (showDate) {
                 h.dateSep.text = dayLabel(day(m.date))
+                h.dateSep.alpha = 1f
                 h.dateSep.visibility = View.VISIBLE
             } else {
                 h.dateSep.visibility = View.GONE
@@ -1451,11 +1509,18 @@ class ThreadActivity : SahlActivity() {
                 orientation = LinearLayout.VERTICAL
                 setPadding(px(12), px(2), px(12), px(2))
             }
-            val dateSep = text("", 12f, col(R.color.sub), true).apply {
-                gravity = Gravity.CENTER; setPadding(0, px(12), 0, px(8))
+            val dateSep = text("", 12f, col(R.color.emerald), true).apply {
+                background = round(col(R.color.day_pill_bg), 16f, col(R.color.day_pill_border))
+                setPadding(px(14), px(5), px(14), px(5))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 visibility = View.GONE
             }
-            outer.addView(dateSep, LinearLayout.LayoutParams(-1, -2))
+            outer.addView(dateSep, LinearLayout.LayoutParams(-2, -2).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = px(10)
+                bottomMargin = px(6)
+            })
 
             val senderView = if (!mine) {
                 text("", 12f, col(R.color.emerald), true).apply {
@@ -1510,6 +1575,7 @@ class ThreadActivity : SahlActivity() {
             val showDate = p == 0 || day(dateOf(msgs[p - 1])) != day(m.date)
             if (showDate) {
                 h.dateSep.text = dayLabel(day(m.date))
+                h.dateSep.alpha = 1f
                 h.dateSep.visibility = View.VISIBLE
             } else {
                 h.dateSep.visibility = View.GONE

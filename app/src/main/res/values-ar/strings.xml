@@ -198,4 +198,17 @@
     <string name="union_short_sync">المزامنة</string>
     <string name="union_empty">لا توجد تطبيقات سهل أخرى مثبتة</string>
     <string name="otp_badge">رمز تحقق</string>
+    <string name="calendar_title">التقويم</string>
+    <string name="calendar_reset">إعادة ضبط</string>
+    <string name="calendar_jump">الانتقال لليوم</string>
+    <string name="calendar_filter">تصفية حسب اليوم</string>
+    <string name="calendar_no_chats">لا توجد محادثات في هذا اليوم</string>
+    <plurals name="calendar_day_chats">
+        <item quantity="zero">لا توجد محادثات</item>
+        <item quantity="one">محادثة واحدة</item>
+        <item quantity="two">محادثتان</item>
+        <item quantity="few">%d محادثات</item>
+        <item quantity="many">%d محادثة</item>
+        <item quantity="other">%d محادثة</item>
+    </plurals>
 </resources>
