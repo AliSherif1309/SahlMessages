@@ -23,8 +23,10 @@ import android.view.ViewGroup
 import android.widget.*
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 class MainActivity : SahlActivity() {
     private val main = Handler(Looper.getMainLooper())
@@ -37,6 +39,8 @@ class MainActivity : SahlActivity() {
     private var pickedDay: java.time.LocalDate? = null
     private var dateThreads: Set<Long>? = null // threads with messages in the chosen period
     private lateinit var list: ListView
+    private lateinit var stickyDayPill: TextView
+    private var cardPositions: List<DayCardPosition> = emptyList()
     private lateinit var banner: LinearLayout
     private lateinit var empty: LinearLayout
     private lateinit var emptyIcon: ImageView
@@ -89,6 +93,7 @@ class MainActivity : SahlActivity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         frame.addView(root, FrameLayout.LayoutParams(-1, -1))
         normalHeader = header(getString(R.string.app_name), false, listOf(
+            R.drawable.ic_calendar to { openCalendarSheet() },
             R.drawable.ic_star to { startActivity(Intent(this, StarredActivity::class.java)) },
             R.drawable.ic_tune to { startActivity(Intent(this, SettingsActivity::class.java)) },
             R.drawable.ic_more to { overflowMenu() }))
@@ -142,7 +147,7 @@ class MainActivity : SahlActivity() {
         root.addView(bankCard, LinearLayout.LayoutParams(-1, -2).apply { setMargins(px(16), px(2), px(16), px(6)) })
         val body = FrameLayout(this)
         list = ListView(this).apply {
-            divider = null; selector = android.graphics.drawable.ColorDrawable(0); clipToPadding = false; setPadding(0, 0, 0, px(96))
+            divider = null; selector = android.graphics.drawable.ColorDrawable(0); clipToPadding = false; setPadding(0, px(40), 0, px(96))
             adapter = this@MainActivity.adapter
             setOnScrollListener(object : AbsListView.OnScrollListener {
                 override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) {
@@ -150,10 +155,25 @@ class MainActivity : SahlActivity() {
                         scheduleVisiblePrewarm()
                     }
                 }
-                override fun onScroll(view: AbsListView?, first: Int, visible: Int, total: Int) {}
+                override fun onScroll(view: AbsListView?, first: Int, visible: Int, total: Int) {
+                    updateStickyDayPill()
+                }
             })
         }
         body.addView(list, FrameLayout.LayoutParams(-1, -1))
+        stickyDayPill = text("", 12f, col(R.color.emerald), true).apply {
+            background = round(col(R.color.day_pill_bg), 16f, col(R.color.day_pill_border))
+            setPadding(px(14), px(5), px(14), px(5))
+            elevation = 2f * dp
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            visibility = View.GONE
+        }
+        body.addView(stickyDayPill, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            topMargin = px(6)
+            marginStart = px(16)
+            marginEnd = px(16)
+        })
         val ar = resources.configuration.locales[0].language == "ar"
         empty = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; visibility = View.GONE
@@ -477,9 +497,11 @@ class MainActivity : SahlActivity() {
         }
         val validIds = all.map { it.threadId }.toSet()
         selected.retainAll(validIds)
+        cardPositions = DayGrouping.computeCardPositions(shown) { it.date }
         syncSelectionChrome()
         refreshBankSummary()
         adapter.notifyDataSetChanged()
+        list.post { updateStickyDayPill() }
         updateEmptyState()
         schedulePrewarm(shown)
     }
@@ -930,7 +952,319 @@ class MainActivity : SahlActivity() {
         }
     }
 
+    private fun formatInboxDayPill(day: LocalDate): String =
+        SahlDates.formatDayPillLabel(
+            date = day,
+            today = LocalDate.now(),
+            todayLabel = getString(R.string.today),
+            yesterdayLabel = getString(R.string.yesterday),
+            locale = resources.configuration.locales[0]
+        )
+
+    private fun updateStickyDayPill() {
+        if (!::list.isInitialized || !::stickyDayPill.isInitialized) return
+        if (shown.isEmpty() || cardPositions.size != shown.size) {
+            stickyDayPill.visibility = View.GONE
+            return
+        }
+        val threshold = px(40)
+        var topPos = list.firstVisiblePosition.coerceIn(0, shown.lastIndex)
+        for (i in 0 until list.childCount) {
+            val child = list.getChildAt(i) ?: continue
+            val pos = list.firstVisiblePosition + i
+            if (pos in shown.indices && child.bottom > threshold) {
+                topPos = pos
+                break
+            }
+        }
+        val activeDay = cardPositions[topPos].day
+        stickyDayPill.text = formatInboxDayPill(activeDay)
+        stickyDayPill.visibility = View.VISIBLE
+
+        for (i in 0 until list.childCount) {
+            val child = list.getChildAt(i) ?: continue
+            val holder = child.tag as? RowHolder ?: continue
+            val pos = list.firstVisiblePosition + i
+            if (pos in cardPositions.indices && cardPositions[pos].isFirstInGroup && pos > 0) {
+                val overlapsSticky = child.top < px(44) && cardPositions[pos].day == activeDay
+                holder.dayHeaderPill.alpha = if (overlapsSticky) 0f else 1f
+            }
+        }
+    }
+
+    private fun jumpToDay(targetDay: LocalDate) {
+        if (folder != 0) setFolder(0)
+        var pos = InboxCalendarIndex.findFirstPositionForDay(shown, targetDay)
+        if (pos < 0 && (dateFilter != 0 || unreadOnly || cat != -1 || query.isNotBlank())) {
+            resetFilters()
+            pos = InboxCalendarIndex.findFirstPositionForDay(shown, targetDay)
+        }
+        if (pos >= 0) {
+            val targetPos = pos
+            list.post {
+                list.setSelectionFromTop(targetPos, px(40))
+                updateStickyDayPill()
+            }
+        } else {
+            toast(R.string.calendar_no_chats)
+        }
+    }
+
+    private fun openCalendarSheet() {
+        val loc = resources.configuration.locales[0]
+        val today = LocalDate.now()
+        var month = YearMonth.from(pickedDay ?: today)
+        var selectedDay = pickedDay ?: today
+        var dayCounts = InboxCalendarIndex.buildDayCounts(all)
+
+        val d = android.app.Dialog(this)
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val r = 26f * dp
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(col(R.color.card))
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+            setPadding(px(16), px(10), px(16), px(20))
+        }
+        box.addView(View(this).apply { background = round(col(R.color.line), 3f) },
+            LinearLayout.LayoutParams(px(36), px(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = px(12) })
+
+        val topBar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        topBar.addView(text(getString(R.string.calendar_title), 18f, col(R.color.text), true), LinearLayout.LayoutParams(0, -2, 1f))
+        if (dateFilter != 0) {
+            topBar.addView(pillButton(getString(R.string.calendar_reset), PillStyle.OUTLINED, compact = true) {
+                resetFilters()
+                d.dismiss()
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) })
+        }
+        val todayBtn = pillButton(getString(R.string.today), PillStyle.TONAL, compact = true) { }
+        topBar.addView(todayBtn)
+        box.addView(topBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(12) })
+
+        val navBar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = round(col(R.color.day_card), 18f, col(R.color.line))
+            setPadding(px(8), px(8), px(8), px(8))
+        }
+        val prevBtn = text("‹", 22f, col(R.color.emerald), true).apply {
+            gravity = Gravity.CENTER
+            setPadding(px(12), px(4), px(12), px(4))
+        }.press(14f)
+        val nextBtn = text("›", 22f, col(R.color.emerald), true).apply {
+            gravity = Gravity.CENTER
+            setPadding(px(12), px(4), px(12), px(4))
+        }.press(14f)
+        val monthTitles = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
+        val gregMonthTv = text("", 15f, col(R.color.text), true).apply { gravity = Gravity.CENTER }
+        val hijriMonthTv = text("", 12f, col(R.color.emerald), true).apply { gravity = Gravity.CENTER }
+        monthTitles.addView(gregMonthTv)
+        monthTitles.addView(hijriMonthTv)
+        navBar.addView(prevBtn)
+        navBar.addView(monthTitles, LinearLayout.LayoutParams(0, -2, 1f))
+        navBar.addView(nextBtn)
+        box.addView(navBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(10) })
+
+        val weekRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val baseSunday = LocalDate.of(2026, 12, 13) // Sunday
+        val dowFmt = DateTimeFormatter.ofPattern("EEEEE", loc)
+        for (i in 0 until 7) {
+            val label = baseSunday.plusDays(i.toLong()).format(dowFmt)
+            weekRow.addView(text(label, 12f, col(R.color.sub), true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, px(4), 0, px(6))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        box.addView(weekRow)
+
+        val gridContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(gridContainer)
+
+        val selectedBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = round(col(R.color.tonal), 16f, col(R.color.line))
+            setPadding(px(14), px(10), px(14), px(10))
+        }
+        val selectedDateTv = text("", 13.5f, col(R.color.text), true)
+        val selectedCountTv = text("", 12f, col(R.color.sub))
+        val actionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, px(10), 0, 0)
+        }
+        val jumpBtn = pillButton(getString(R.string.calendar_jump), PillStyle.TONAL, compact = true) {
+            d.dismiss()
+            jumpToDay(selectedDay)
+        }
+        val filterBtn = pillButton(getString(R.string.calendar_filter), PillStyle.PRIMARY, compact = true) {
+            pickedDay = selectedDay
+            setDate(5)
+            d.dismiss()
+        }
+        actionsRow.addView(jumpBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(8) })
+        actionsRow.addView(filterBtn)
+        selectedBox.addView(selectedDateTv)
+        selectedBox.addView(selectedCountTv)
+        selectedBox.addView(actionsRow)
+        box.addView(selectedBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
+
+        val monthFmt = DateTimeFormatter.ofPattern("MMMM yyyy", loc)
+        lateinit var renderCalendar: () -> Unit
+
+        fun updateSelectedInfo() {
+            selectedDateTv.text = formatInboxDayPill(selectedDay)
+            val cnt = dayCounts[selectedDay] ?: 0
+            selectedCountTv.text = if (cnt > 0) {
+                resources.getQuantityString(R.plurals.calendar_day_chats, cnt, cnt)
+            } else {
+                getString(R.string.calendar_no_chats)
+            }
+            val inCurrent = InboxCalendarIndex.findFirstPositionForDay(all.filter { bucketOf(it) == folder }, selectedDay) >= 0
+            jumpBtn.visibility = if (inCurrent) View.VISIBLE else View.GONE
+        }
+
+        renderCalendar = {
+            gregMonthTv.text = month.atDay(1).format(monthFmt)
+            hijriMonthTv.text = SahlDates.formatHijriMonthRange(month, loc)
+            gridContainer.removeAllViews()
+
+            val firstOfMonth = month.atDay(1)
+            val leadingEmpty = firstOfMonth.dayOfWeek.value % 7 // Sun=0..Sat=6
+            val daysInMonth = month.lengthOfMonth()
+            var dayNum = 1
+            for (week in 0 until 6) {
+                if (dayNum > daysInMonth) break
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for (colIdx in 0 until 7) {
+                    val cellIdx = week * 7 + colIdx
+                    if (cellIdx < leadingEmpty || dayNum > daysInMonth) {
+                        row.addView(View(this), LinearLayout.LayoutParams(0, px(44), 1f))
+                    } else {
+                        val cellDate = month.atDay(dayNum)
+                        dayNum++
+                        val isSel = cellDate == selectedDay
+                        val isToday = cellDate == today
+                        val hasMessages = (dayCounts[cellDate] ?: 0) > 0
+
+                        val cell = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            gravity = Gravity.CENTER
+                            setPadding(0, px(3), 0, px(3))
+                            setOnClickListener {
+                                selectedDay = cellDate
+                                renderCalendar()
+                            }
+                        }.press(14f)
+                        val numTv = text(
+                            if (loc.language == "ar") SahlDates.toArabicDigits(cellDate.dayOfMonth.toString())
+                            else cellDate.dayOfMonth.toString(),
+                            13.5f,
+                            when {
+                                isSel -> 0xFFFFFFFF.toInt()
+                                isToday -> col(R.color.emerald)
+                                else -> col(R.color.text)
+                            },
+                            isSel || isToday
+                        ).apply {
+                            gravity = Gravity.CENTER
+                            background = when {
+                                isSel -> oval(col(R.color.emerald))
+                                isToday -> round(col(R.color.tonal), 14f, col(R.color.emerald))
+                                else -> null
+                            }
+                        }
+                        cell.addView(numTv, LinearLayout.LayoutParams(px(28), px(28)))
+                        val dot = View(this).apply {
+                            background = oval(if (isSel) col(R.color.gold) else col(R.color.emerald))
+                            visibility = if (hasMessages) View.VISIBLE else View.INVISIBLE
+                        }
+                        cell.addView(dot, LinearLayout.LayoutParams(px(5), px(5)).apply { topMargin = px(2) })
+                        row.addView(cell, LinearLayout.LayoutParams(0, px(44), 1f))
+                    }
+                }
+                gridContainer.addView(row)
+            }
+            updateSelectedInfo()
+        }
+
+        prevBtn.setOnClickListener { month = month.minusMonths(1); renderCalendar() }
+        nextBtn.setOnClickListener { month = month.plusMonths(1); renderCalendar() }
+        todayBtn.setOnClickListener {
+            selectedDay = today
+            month = YearMonth.from(today)
+            renderCalendar()
+        }
+
+        renderCalendar()
+
+        d.setContentView(box)
+        applySheetInsets(box)
+        d.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM)
+            attributes = attributes.apply { windowAnimations = android.R.style.Animation_InputMethod }
+            if (Build.VERSION.SDK_INT in 30..34) {
+                @Suppress("DEPRECATION")
+                setDecorFitsSystemWindows(false)
+            }
+        }
+        d.show()
+        box.requestApplyInsets()
+
+        if (granted()) {
+            val snapshot = all
+            runBg(
+                work = {
+                    val zone = ZoneId.systemDefault()
+                    val extra = HashMap<LocalDate, MutableSet<Long>>()
+                    try {
+                        contentResolver.query(
+                            Telephony.Sms.CONTENT_URI,
+                            arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.DATE),
+                            null, null, null
+                        )?.use { c ->
+                            while (c.moveToNext()) {
+                                val tid = c.getLong(0)
+                                val dt = c.getLong(1)
+                                extra.getOrPut(SahlDates.dayOf(dt, zone)) { HashSet() }.add(tid)
+                            }
+                        }
+                        contentResolver.query(
+                            Telephony.Mms.CONTENT_URI,
+                            arrayOf("thread_id", "date"),
+                            null, null, null
+                        )?.use { c ->
+                            while (c.moveToNext()) {
+                                val tid = c.getLong(0)
+                                val dt = c.getLong(1) * 1000L
+                                extra.getOrPut(SahlDates.dayOf(dt, zone)) { HashSet() }.add(tid)
+                            }
+                        }
+                    } catch (_: Exception) { }
+                    InboxCalendarIndex.buildDayCounts(snapshot, extra, zone)
+                },
+                onUi = { updated ->
+                    if (d.isShowing) {
+                        dayCounts = updated
+                        renderCalendar()
+                    }
+                }
+            )
+        }
+    }
+
     private class RowHolder(
+        val outer: LinearLayout,
+        val dayHeaderSlot: FrameLayout,
+        val dayHeaderPill: TextView,
+        val cardBg: GradientDrawable,
+        val divider: View,
+        val bottomSpacer: View,
         val swipe: SwipeRow,
         val row: LinearLayout,
         val avatarBg: GradientDrawable,
@@ -954,7 +1288,10 @@ class MainActivity : SahlActivity() {
     private inner class Adapter : BaseAdapter() {
         private val tfNormal by lazy { Typeface.create(font, Typeface.NORMAL) }
         private val tfBold by lazy { Typeface.create(font, Typeface.BOLD) }
-        private val colBg by lazy { col(R.color.bg) }
+        private val colDayCard by lazy { col(R.color.day_card) }
+        private val colDayPillBg by lazy { col(R.color.day_pill_bg) }
+        private val colDayPillBorder by lazy { col(R.color.day_pill_border) }
+        private val colLine by lazy { col(R.color.line) }
         private val colTonal by lazy { col(R.color.tonal) }
         private val colEmerald by lazy { col(R.color.emerald) }
         private val colText by lazy { col(R.color.text) }
@@ -972,10 +1309,27 @@ class MainActivity : SahlActivity() {
 
         private fun createHolder(): RowHolder {
             var holderRef: RowHolder? = null
+            val outer = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+
+            val dayHeaderPill = text("", 12f, colEmerald, true).apply {
+                background = round(colDayPillBg, 16f, colDayPillBorder)
+                setPadding(px(14), px(5), px(14), px(5))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            val dayHeaderSlot = FrameLayout(this@MainActivity).apply {
+                setPadding(px(16), px(8), px(16), px(6))
+                visibility = View.GONE
+                addView(dayHeaderPill, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL))
+            }
+            outer.addView(dayHeaderSlot, LinearLayout.LayoutParams(-1, -2))
+
             val row = LinearLayout(this@MainActivity).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                setPaddingRelative(px(18), px(10), px(18), px(10))
-                setBackgroundColor(colBg)
+                setPaddingRelative(px(14), px(11), px(14), px(11))
+                setBackgroundColor(colDayCard)
                 setOnClickListener {
                     val c = holderRef?.bound ?: return@setOnClickListener
                     if (selecting) toggleSelect(c.threadId) else open(c)
@@ -1078,7 +1432,7 @@ class MainActivity : SahlActivity() {
             row.addView(contentCol, LinearLayout.LayoutParams(0, -2, 1f))
 
             val swipe = SwipeRow(
-                this@MainActivity, row, colBg,
+                this@MainActivity, row, colDayCard,
                 R.drawable.ic_call, colOk,
                 onRight = { holderRef?.bound?.let { Sahl.callVia(this@MainActivity, it.address) } },
                 R.drawable.ic_check, colEmerald,
@@ -1099,13 +1453,34 @@ class MainActivity : SahlActivity() {
                     }
                 }
             )
+
+            val cardBg = GradientDrawable().apply { setColor(colDayCard) }
+            val divider = View(this@MainActivity).apply { setBackgroundColor(colLine) }
+            val cardWrap = FrameLayout(this@MainActivity).apply {
+                background = cardBg
+                clipToOutline = true
+                addView(swipe, FrameLayout.LayoutParams(-1, -2))
+                addView(divider, FrameLayout.LayoutParams(-1, px(1).coerceAtLeast(1), Gravity.BOTTOM).apply {
+                    marginStart = px(76)
+                    marginEnd = px(14)
+                })
+            }
+            outer.addView(cardWrap, LinearLayout.LayoutParams(-1, -2).apply {
+                marginStart = px(14)
+                marginEnd = px(14)
+            })
+
+            val bottomSpacer = View(this@MainActivity)
+            outer.addView(bottomSpacer, LinearLayout.LayoutParams(-1, px(6)))
+
             val holder = RowHolder(
+                outer, dayHeaderSlot, dayHeaderPill, cardBg, divider, bottomSpacer,
                 swipe, row, avatarBg, avatarPhoto, avatarLetter, avatarIcon,
                 titleView, notInContactsView, pinIcon, muteIcon, simBadge, timeView,
                 otpBadge, snippetView, unreadBadge
             )
             holderRef = holder
-            swipe.tag = holder
+            outer.tag = holder
             return holder
         }
 
@@ -1115,11 +1490,29 @@ class MainActivity : SahlActivity() {
             val title = c.name ?: c.address
             val isSel = c.threadId in selected
             val bold = c.unread > 0
+            val posInfo = cardPositions.getOrNull(p)
+            val isFirst = posInfo?.isFirstInGroup ?: (p == 0)
+            val isLast = posInfo?.isLastInGroup ?: (p == shown.lastIndex)
+
+            if (isFirst && p > 0) {
+                holder.dayHeaderSlot.visibility = View.VISIBLE
+                holder.dayHeaderPill.text = formatInboxDayPill(posInfo?.day ?: SahlDates.dayOf(c.date))
+                holder.dayHeaderPill.alpha = 1f
+            } else {
+                holder.dayHeaderSlot.visibility = View.GONE
+            }
+
+            val r = 20f * dp
+            val topR = if (isFirst) r else 0f
+            val botR = if (isLast) r else 0f
+            holder.cardBg.cornerRadii = floatArrayOf(topR, topR, topR, topR, botR, botR, botR, botR)
+            holder.divider.visibility = if (isLast) View.GONE else View.VISIBLE
+            holder.bottomSpacer.visibility = if (isLast) View.VISIBLE else View.GONE
 
             holder.bound = c
             holder.swipe.resetSwipe()
             holder.swipe.swipeEnabled = !selecting
-            holder.row.setBackgroundColor(if (isSel) colTonal else colBg)
+            holder.row.setBackgroundColor(if (isSel) colTonal else colDayCard)
 
             if (isSel) {
                 holder.avatarBg.setColor(colEmerald)
@@ -1201,7 +1594,7 @@ class MainActivity : SahlActivity() {
             val leftIcon = if (c.unread > 0 || folder != 0) R.drawable.ic_check else R.drawable.ic_history
             val leftCol = if (c.unread > 0 || folder != 0) colEmerald else colGold
             holder.swipe.updateLeft(leftIcon, leftCol)
-            return holder.swipe
+            return holder.outer
         }
     }
 }
