@@ -215,6 +215,7 @@ class MainActivity : SahlActivity() {
 
     override fun onResume() {
         super.onResume()
+        Updater.resumeInstall(this)
         renderBanner(); renderChips(); renderDates()
         if (granted()) {
             val s = Sms.sims(this)

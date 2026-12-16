@@ -267,6 +267,7 @@ class SettingsActivity : SahlActivity() {
     override fun onResume() {
         super.onResume()
         refreshSetupHealth()
+        Updater.resumeInstall(this)
     }
 
     override fun onDestroy() {
@@ -467,21 +468,17 @@ class SettingsActivity : SahlActivity() {
         btn.isEnabled = false
         btn.alpha = 0.6f
         btn.text = getString(R.string.checking)
-        runBg(
-            work = { Updater.fetchNewer() },
-            onUi = { r ->
+        Thread {
+            val result = Updater.check()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 btn.isEnabled = true
                 btn.alpha = 1f
                 btn.text = getString(R.string.check_updates)
-                if (r == null) { toast(R.string.up_to_date); return@runBg }
-                sahlAlertDialog(
-                    title = getString(R.string.update_available, r.name),
-                    message = r.notes.ifBlank { getString(R.string.install_update) },
-                    positiveText = getString(R.string.install),
-                    negativeText = getString(R.string.later),
-                    onPositive = { Updater.downloadAndInstall(this, r) }
-                )
+                result.fold({ r ->
+                    if (r == null) toast(R.string.up_to_date) else Updater.offer(this, r)
+                }, { toast(R.string.update_error) })
             }
-        )
+        }.start()
     }
 }
