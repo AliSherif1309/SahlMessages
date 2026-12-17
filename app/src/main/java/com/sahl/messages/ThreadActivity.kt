@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -27,6 +28,7 @@ import android.view.Window
 import android.widget.*
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -87,6 +89,7 @@ class ThreadActivity : SahlActivity() {
     private var metaGeneration = 0
     private var hasMoreOlder = false
     private var isLoadingOlder = false
+    private var pendingJumpDay: LocalDate? = null
     private val spinnerController = LoadingSpinnerController(500L)
     private var lastWarnText: String? = null
     private var lastSuggestions: List<String> = emptyList()
@@ -132,6 +135,7 @@ class ThreadActivity : SahlActivity() {
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(col(R.color.bg)) }
         val hdr = header(initialName ?: address, true, listOf(
+            R.drawable.ic_calendar to { openThreadCalendarSheet() },
             R.drawable.ic_search to { toggleSearch() },
             R.drawable.ic_call to { Sahl.callVia(this, address) },
             R.drawable.ic_more to { menu() }
@@ -205,6 +209,7 @@ class ThreadActivity : SahlActivity() {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             visibility = View.GONE
+            setOnClickListener { openThreadCalendarSheet() }
         }
         loadingSpinner = ProgressBar(this).apply {
             isIndeterminate = true
@@ -391,6 +396,7 @@ class ThreadActivity : SahlActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        pendingJumpDay = null
         hideLoadingSpinner()
         main.removeCallbacks(saveDraftRunnable)
         main.removeCallbacks(reload)
@@ -670,9 +676,11 @@ class ThreadActivity : SahlActivity() {
                         loadOlderMessages()
                     }
                 }
+                pendingJumpDay?.let { resolvePendingJumpDay(it) }
                 loadAsyncMetadata(tid, msgs)
             } else {
                 hasMoreOlder = res.hasMoreOlder
+                pendingJumpDay?.let { resolvePendingJumpDay(it) }
             }
         }
     }
@@ -1196,6 +1204,316 @@ class ThreadActivity : SahlActivity() {
                 val overlapsSticky = child.top < px(42) && day(dateOf(msgs[pos])) == activeDay
                 sep.alpha = if (overlapsSticky) 0f else 1f
             }
+        }
+    }
+
+    private fun resolvePendingJumpDay(targetDay: LocalDate) {
+        val dayIdx = ThreadCalendarIndex.findFirstPositionForDay(msgs, targetDay) { dateOf(it) }
+        val needsMore = ThreadCalendarIndex.needsOlderPageForDay(msgs, targetDay, hasMoreOlder) { dateOf(it) }
+        when {
+            dayIdx >= 0 && !needsMore -> {
+                pendingJumpDay = null
+                scrollToBottomOnNextLoad = false
+                list.post {
+                    list.setSelectionFromTop(dayIdx, px(44))
+                    updateThreadStickyPill()
+                }
+            }
+            hasMoreOlder -> {
+                scrollToBottomOnNextLoad = false
+                loadOlderMessages()
+            }
+            dayIdx >= 0 -> {
+                pendingJumpDay = null
+                scrollToBottomOnNextLoad = false
+                list.post {
+                    list.setSelectionFromTop(dayIdx, px(44))
+                    updateThreadStickyPill()
+                }
+            }
+            else -> {
+                pendingJumpDay = null
+                toast(R.string.thread_calendar_no_messages)
+            }
+        }
+    }
+
+    private fun jumpToThreadDay(targetDay: LocalDate) {
+        val dayIdx = ThreadCalendarIndex.findFirstPositionForDay(msgs, targetDay) { dateOf(it) }
+        val needsMore = ThreadCalendarIndex.needsOlderPageForDay(msgs, targetDay, hasMoreOlder) { dateOf(it) }
+        when {
+            dayIdx >= 0 && !needsMore -> {
+                pendingJumpDay = null
+                scrollToBottomOnNextLoad = false
+                list.post {
+                    list.setSelectionFromTop(dayIdx, px(44))
+                    updateThreadStickyPill()
+                }
+            }
+            hasMoreOlder -> {
+                pendingJumpDay = targetDay
+                scrollToBottomOnNextLoad = false
+                loadOlderMessages()
+            }
+            dayIdx >= 0 -> {
+                pendingJumpDay = null
+                scrollToBottomOnNextLoad = false
+                list.post {
+                    list.setSelectionFromTop(dayIdx, px(44))
+                    updateThreadStickyPill()
+                }
+            }
+            else -> {
+                pendingJumpDay = null
+                toast(R.string.thread_calendar_no_messages)
+            }
+        }
+    }
+
+    private fun openThreadCalendarSheet() {
+        val loc = loc()
+        val today = LocalDate.now()
+        var dayCounts = ThreadCalendarIndex.buildDayCounts(msgs.map { dateOf(it) })
+        var selectedDay = ThreadCalendarIndex.latestMessageDay(dayCounts) ?: today
+        var month = YearMonth.from(selectedDay)
+
+        val d = Dialog(this)
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val r = 26f * dp
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(col(R.color.card))
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+            setPadding(px(16), px(10), px(16), px(20))
+        }
+        box.addView(View(this).apply { background = round(col(R.color.line), 3f) },
+            LinearLayout.LayoutParams(px(36), px(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = px(12) })
+
+        val topBar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        topBar.addView(text(getString(R.string.thread_calendar_title), 18f, col(R.color.text), true), LinearLayout.LayoutParams(0, -2, 1f))
+        val latestBtn = pillButton(getString(R.string.thread_calendar_latest), PillStyle.TONAL, compact = true) { }
+        topBar.addView(latestBtn)
+        box.addView(topBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(12) })
+
+        val navBar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = round(col(R.color.day_card), 18f, col(R.color.line))
+            setPadding(px(8), px(8), px(8), px(8))
+        }
+        val prevBtn = text("‹", 22f, col(R.color.emerald), true).apply {
+            gravity = Gravity.CENTER
+            setPadding(px(12), px(4), px(12), px(4))
+        }.press(14f)
+        val nextBtn = text("›", 22f, col(R.color.emerald), true).apply {
+            gravity = Gravity.CENTER
+            setPadding(px(12), px(4), px(12), px(4))
+        }.press(14f)
+        val monthTitles = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
+        val gregMonthTv = text("", 15f, col(R.color.text), true).apply { gravity = Gravity.CENTER }
+        val hijriMonthTv = text("", 12f, col(R.color.emerald), true).apply { gravity = Gravity.CENTER }
+        monthTitles.addView(gregMonthTv)
+        monthTitles.addView(hijriMonthTv)
+        navBar.addView(prevBtn)
+        navBar.addView(monthTitles, LinearLayout.LayoutParams(0, -2, 1f))
+        navBar.addView(nextBtn)
+        box.addView(navBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(10) })
+
+        val weekRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val baseSunday = LocalDate.of(2026, 12, 13) // Sunday
+        val dowFmt = DateTimeFormatter.ofPattern("EEEEE", loc)
+        for (i in 0 until 7) {
+            val label = baseSunday.plusDays(i.toLong()).format(dowFmt)
+            weekRow.addView(text(label, 12f, col(R.color.sub), true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, px(4), 0, px(6))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        box.addView(weekRow)
+
+        val gridContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(gridContainer)
+
+        val selectedBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = round(col(R.color.tonal), 16f, col(R.color.line))
+            setPadding(px(14), px(10), px(14), px(10))
+        }
+        val selectedDateTv = text("", 13.5f, col(R.color.text), true)
+        val selectedCountTv = text("", 12f, col(R.color.sub))
+        val actionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, px(10), 0, 0)
+        }
+        val jumpBtn = pillButton(getString(R.string.calendar_jump), PillStyle.PRIMARY, compact = true) {
+            d.dismiss()
+            jumpToThreadDay(selectedDay)
+        }
+        actionsRow.addView(jumpBtn)
+        selectedBox.addView(selectedDateTv)
+        selectedBox.addView(selectedCountTv)
+        selectedBox.addView(actionsRow)
+        box.addView(selectedBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
+
+        val monthFmt = DateTimeFormatter.ofPattern("MMMM yyyy", loc)
+        lateinit var renderCalendar: () -> Unit
+
+        fun updateSelectedInfo() {
+            selectedDateTv.text = dayLabel(selectedDay)
+            val cnt = dayCounts[selectedDay] ?: 0
+            selectedCountTv.text = if (cnt > 0) {
+                resources.getQuantityString(R.plurals.thread_calendar_day_messages, cnt, cnt)
+            } else {
+                getString(R.string.thread_calendar_no_messages)
+            }
+            jumpBtn.visibility = if (cnt > 0) View.VISIBLE else View.GONE
+        }
+
+        renderCalendar = {
+            gregMonthTv.text = month.atDay(1).format(monthFmt)
+            hijriMonthTv.text = SahlDates.formatHijriMonthRange(month, loc)
+            gridContainer.removeAllViews()
+
+            val firstOfMonth = month.atDay(1)
+            val leadingEmpty = firstOfMonth.dayOfWeek.value % 7 // Sun=0..Sat=6
+            val daysInMonth = month.lengthOfMonth()
+            var dayNum = 1
+            for (week in 0 until 6) {
+                if (dayNum > daysInMonth) break
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for (colIdx in 0 until 7) {
+                    val cellIdx = week * 7 + colIdx
+                    if (cellIdx < leadingEmpty || dayNum > daysInMonth) {
+                        row.addView(View(this), LinearLayout.LayoutParams(0, px(44), 1f))
+                    } else {
+                        val cellDate = month.atDay(dayNum)
+                        dayNum++
+                        val hasMessages = (dayCounts[cellDate] ?: 0) > 0
+                        val isSel = cellDate == selectedDay && hasMessages
+                        val isToday = cellDate == today
+
+                        val cell = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            gravity = Gravity.CENTER
+                            setPadding(0, px(3), 0, px(3))
+                            alpha = if (hasMessages) 1f else 0.35f
+                            isClickable = hasMessages
+                            isEnabled = hasMessages
+                            if (hasMessages) {
+                                setOnClickListener {
+                                    selectedDay = cellDate
+                                    renderCalendar()
+                                }
+                            }
+                        }
+                        if (hasMessages) cell.press(14f)
+
+                        val numTv = text(
+                            if (loc.language == "ar") SahlDates.toArabicDigits(cellDate.dayOfMonth.toString())
+                            else cellDate.dayOfMonth.toString(),
+                            13.5f,
+                            when {
+                                isSel -> 0xFFFFFFFF.toInt()
+                                hasMessages -> col(R.color.emerald)
+                                isToday -> col(R.color.text)
+                                else -> col(R.color.sub)
+                            },
+                            hasMessages
+                        ).apply {
+                            gravity = Gravity.CENTER
+                            background = when {
+                                isSel -> oval(col(R.color.emerald))
+                                hasMessages -> round(col(R.color.tonal), 14f, col(R.color.day_pill_border))
+                                isToday -> round(0, 14f, col(R.color.line))
+                                else -> null
+                            }
+                        }
+                        cell.addView(numTv, LinearLayout.LayoutParams(px(28), px(28)))
+                        val dot = View(this).apply {
+                            background = oval(if (isSel) col(R.color.gold) else col(R.color.emerald))
+                            visibility = if (hasMessages) View.VISIBLE else View.INVISIBLE
+                        }
+                        cell.addView(dot, LinearLayout.LayoutParams(px(5), px(5)).apply { topMargin = px(2) })
+                        row.addView(cell, LinearLayout.LayoutParams(0, px(44), 1f))
+                    }
+                }
+                gridContainer.addView(row)
+            }
+            updateSelectedInfo()
+        }
+
+        prevBtn.setOnClickListener { month = month.minusMonths(1); renderCalendar() }
+        nextBtn.setOnClickListener { month = month.plusMonths(1); renderCalendar() }
+        latestBtn.setOnClickListener {
+            val latest = ThreadCalendarIndex.latestMessageDay(dayCounts) ?: today
+            selectedDay = latest
+            month = YearMonth.from(latest)
+            renderCalendar()
+        }
+
+        renderCalendar()
+
+        d.setContentView(box)
+        applySheetInsets(box)
+        d.window?.apply {
+            setBackgroundDrawable(ColorDrawable(0))
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM)
+            attributes = attributes.apply { windowAnimations = android.R.style.Animation_InputMethod }
+            if (Build.VERSION.SDK_INT in 30..34) {
+                @Suppress("DEPRECATION")
+                setDecorFitsSystemWindows(false)
+            }
+        }
+        d.show()
+        box.requestApplyInsets()
+
+        val tid = thread
+        if (tid != 0L) {
+            runBg(
+                work = {
+                    val zone = ZoneId.systemDefault()
+                    val timestamps = ArrayList<Long>()
+                    try {
+                        contentResolver.query(
+                            Telephony.Sms.CONTENT_URI,
+                            arrayOf(Telephony.Sms.DATE),
+                            "${Telephony.Sms.THREAD_ID}=?",
+                            arrayOf(tid.toString()),
+                            null
+                        )?.use { c ->
+                            while (c.moveToNext()) timestamps.add(c.getLong(0))
+                        }
+                        contentResolver.query(
+                            Telephony.Mms.CONTENT_URI,
+                            arrayOf("date"),
+                            "thread_id=?",
+                            arrayOf(tid.toString()),
+                            null
+                        )?.use { c ->
+                            while (c.moveToNext()) timestamps.add(c.getLong(0) * 1000L)
+                        }
+                    } catch (_: Exception) { }
+                    ThreadCalendarIndex.buildDayCounts(timestamps, zone)
+                },
+                onUi = { updated ->
+                    if (d.isShowing && updated.isNotEmpty()) {
+                        dayCounts = updated
+                        if ((dayCounts[selectedDay] ?: 0) == 0) {
+                            ThreadCalendarIndex.latestMessageDay(dayCounts)?.let { latest ->
+                                selectedDay = latest
+                                month = YearMonth.from(latest)
+                            }
+                        }
+                        renderCalendar()
+                    }
+                }
+            )
         }
     }
     private fun time(t: Long) = Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm", loc()))

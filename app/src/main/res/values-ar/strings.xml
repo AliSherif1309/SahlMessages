@@ -216,4 +216,15 @@
         <item quantity="many">%d محادثة</item>
         <item quantity="other">%d محادثة</item>
     </plurals>
+    <string name="thread_calendar_title">تقويم المحادثة</string>
+    <string name="thread_calendar_latest">الأحدث</string>
+    <string name="thread_calendar_no_messages">لا توجد رسائل في هذا اليوم</string>
+    <plurals name="thread_calendar_day_messages">
+        <item quantity="zero">لا توجد رسائل</item>
+        <item quantity="one">رسالة واحدة</item>
+        <item quantity="two">رسالتان</item>
+        <item quantity="few">%d رسائل</item>
+        <item quantity="many">%d رسالة</item>
+        <item quantity="other">%d رسالة</item>
+    </plurals>
 </resources>
