@@ -212,4 +212,11 @@
         <item quantity="one">%d conversation</item>
         <item quantity="other">%d conversations</item>
     </plurals>
+    <string name="thread_calendar_title">Thread calendar</string>
+    <string name="thread_calendar_latest">Latest</string>
+    <string name="thread_calendar_no_messages">No messages on this day</string>
+    <plurals name="thread_calendar_day_messages">
+        <item quantity="one">%d message</item>
+        <item quantity="other">%d messages</item>
+    </plurals>
 </resources>

@@ -1102,6 +1102,7 @@ class MainActivity : SahlActivity() {
             jumpToDay(selectedDay)
         }
         val filterBtn = pillButton(getString(R.string.calendar_filter), PillStyle.PRIMARY, compact = true) {
+            if (folder != 0) setFolder(0)
             pickedDay = selectedDay
             setDate(5)
             d.dismiss()

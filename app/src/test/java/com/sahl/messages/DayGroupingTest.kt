@@ -139,4 +139,57 @@ class DayGroupingTest {
         assertEquals(2, InboxCalendarIndex.findFirstPositionForDay(list, LocalDate.of(2026, 12, 14), utc))
         assertEquals(-1, InboxCalendarIndex.findFirstPositionForDay(list, LocalDate.of(2026, 12, 1), utc))
     }
+
+    @Test
+    fun inboxCalendarIndex_includesMultiDaySenderOnEarlierMessageDays() {
+        val conversations = listOf(
+            conv(42, 2026, 12, 17, 16)
+        )
+        val extraMessageDays = mapOf(
+            LocalDate.of(2026, 12, 10) to setOf(42L),
+            LocalDate.of(2026, 12, 17) to setOf(42L)
+        )
+        val counts = InboxCalendarIndex.buildDayCounts(conversations, extraMessageDays, utc)
+        assertEquals(1, counts[LocalDate.of(2026, 12, 10)])
+        assertEquals(1, counts[LocalDate.of(2026, 12, 17)])
+    }
+
+    @Test
+    fun threadCalendarIndex_countsDaysAndFindsLatestMessageDay() {
+        val timestamps = listOf(
+            millis(2026, 12, 10, 9),
+            millis(2026, 12, 10, 14),
+            millis(2026, 12, 15, 20),
+            millis(2026, 12, 17, 8)
+        )
+        val counts = ThreadCalendarIndex.buildDayCounts(timestamps, utc)
+        assertEquals(2, counts[LocalDate.of(2026, 12, 10)])
+        assertEquals(1, counts[LocalDate.of(2026, 12, 15)])
+        assertEquals(1, counts[LocalDate.of(2026, 12, 17)])
+        assertEquals(null, counts[LocalDate.of(2026, 12, 16)])
+        assertEquals(LocalDate.of(2026, 12, 17), ThreadCalendarIndex.latestMessageDay(counts))
+        assertEquals(null, ThreadCalendarIndex.latestMessageDay(emptyMap()))
+    }
+
+    @Test
+    fun threadCalendarIndex_findsFirstMessageAndDetectsPageBoundary() {
+        val loaded = listOf(
+            millis(2026, 12, 12, 10),
+            millis(2026, 12, 12, 15),
+            millis(2026, 12, 17, 9),
+            millis(2026, 12, 17, 11)
+        )
+        assertEquals(0, ThreadCalendarIndex.findFirstPositionForDay(loaded, LocalDate.of(2026, 12, 12), utc) { it })
+        assertEquals(2, ThreadCalendarIndex.findFirstPositionForDay(loaded, LocalDate.of(2026, 12, 17), utc) { it })
+        assertEquals(-1, ThreadCalendarIndex.findFirstPositionForDay(loaded, LocalDate.of(2026, 12, 10), utc) { it })
+
+        // With hasMoreOlder = true: missing day or index-0 boundary needs older page; mid-list match does not
+        assertTrue(ThreadCalendarIndex.needsOlderPageForDay(loaded, LocalDate.of(2026, 12, 10), true, utc) { it })
+        assertTrue(ThreadCalendarIndex.needsOlderPageForDay(loaded, LocalDate.of(2026, 12, 12), true, utc) { it })
+        assertFalse(ThreadCalendarIndex.needsOlderPageForDay(loaded, LocalDate.of(2026, 12, 17), true, utc) { it })
+
+        // With hasMoreOlder = false: never needs older page
+        assertFalse(ThreadCalendarIndex.needsOlderPageForDay(loaded, LocalDate.of(2026, 12, 10), false, utc) { it })
+        assertFalse(ThreadCalendarIndex.needsOlderPageForDay(loaded, LocalDate.of(2026, 12, 12), false, utc) { it })
+    }
 }

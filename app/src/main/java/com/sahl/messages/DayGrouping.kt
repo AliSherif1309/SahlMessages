@@ -219,3 +219,57 @@ object InboxCalendarIndex {
         return -1
     }
 }
+
+object ThreadCalendarIndex {
+    /**
+     * Counts messages per LocalDate from a thread's message timestamps.
+     */
+    fun buildDayCounts(
+        timestamps: Iterable<Long>,
+        zone: ZoneId = ZoneId.systemDefault()
+    ): Map<LocalDate, Int> {
+        val counts = LinkedHashMap<LocalDate, Int>()
+        for (ts in timestamps) {
+            val d = SahlDates.dayOf(ts, zone)
+            counts[d] = (counts[d] ?: 0) + 1
+        }
+        return counts
+    }
+
+    /**
+     * Returns the most recent LocalDate that has at least one message, or null if empty.
+     */
+    fun latestMessageDay(dayCounts: Map<LocalDate, Int>): LocalDate? =
+        dayCounts.keys.maxOrNull()
+
+    /**
+     * Finds the first (earliest) index in chronological [messages] matching [targetDay], or -1 if absent.
+     */
+    fun <T> findFirstPositionForDay(
+        messages: List<T>,
+        targetDay: LocalDate,
+        zone: ZoneId = ZoneId.systemDefault(),
+        dateMillis: (T) -> Long
+    ): Int {
+        for (i in messages.indices) {
+            if (SahlDates.dayOf(dateMillis(messages[i]), zone) == targetDay) return i
+        }
+        return -1
+    }
+
+    /**
+     * Returns true when [hasMoreOlder] is true and either [targetDay] is not yet loaded or its
+     * earliest loaded message is at index 0 (so older messages on [targetDay] may still exist).
+     */
+    fun <T> needsOlderPageForDay(
+        messages: List<T>,
+        targetDay: LocalDate,
+        hasMoreOlder: Boolean,
+        zone: ZoneId = ZoneId.systemDefault(),
+        dateMillis: (T) -> Long
+    ): Boolean {
+        if (!hasMoreOlder) return false
+        val idx = findFirstPositionForDay(messages, targetDay, zone, dateMillis)
+        return idx <= 0
+    }
+}
