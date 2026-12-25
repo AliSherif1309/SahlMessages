@@ -1,0 +1,74 @@
+name: Manual Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Add KEYSTORE_B64 and KEYSTORE_PASS secrets first"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+          cache-disabled: true
+
+      - name: Read app version
+        run: |
+          VERSION_NAME=$(grep -E '^\s*versionName\s*=\s*"' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -z "$VERSION_NAME" ]; then
+            echo "::error::Could not determine versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "TAG_NAME=v$VERSION_NAME" >> "$GITHUB_ENV"
+
+      - name: Test and build signed release APK
+        env:
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          gradle testDebugUnitTest assembleRelease --no-daemon -q --console=plain
+
+      - name: Package APK and SHA-256 checksum
+        run: |
+          APK_NAME="SahlMessages-v${VERSION_NAME}.apk"
+          cp app/build/outputs/apk/release/*.apk "$APK_NAME"
+          sha256sum "$APK_NAME" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          {
+            echo "Sahl Messages v${VERSION_NAME}"
+            echo ""
+            echo "SHA-256:"
+            cat SHA256SUMS.txt
+          } > release_notes.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          name: Sahl Messages v${{ env.VERSION_NAME }}
+          body_path: release_notes.txt
+          files: |
+            SahlMessages-v${{ env.VERSION_NAME }}.apk
+            SHA256SUMS.txt
+          make_latest: true

@@ -4,6 +4,7 @@
     <!-- Sahl Union: shared with every Sahl app signed with the same key -->
     <permission android:name="com.sahl.permission.UNION" android:label="@string/union" android:protectionLevel="signature" />
     <uses-permission android:name="com.sahl.permission.UNION" />
+    <uses-permission android:name="com.sahl.permission.UNION_READ" />
 
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
@@ -38,6 +39,7 @@
         <package android:name="com.sahl.tools" />
         <provider android:authorities="com.sahl.contacts.union" />
         <provider android:authorities="com.sahl.tools.union" />
+        <provider android:authorities="com.sahl.adhan.union" />
         <intent><action android:name="com.sahl.phone.action.CALL" /></intent>
     </queries>
 

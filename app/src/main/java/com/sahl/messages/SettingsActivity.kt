@@ -134,6 +134,16 @@ class SettingsActivity : SahlActivity() {
             p.edit().putBoolean("prayer_silence", on).apply()
         })
         automation.addView(divider())
+        automation.addView(
+            toggleRow(
+                getString(R.string.set_gentle_remembrance),
+                p.getBoolean(SahlPrayerStateClient.PREF_GENTLE_REMEMBRANCE, true),
+                getString(R.string.set_gentle_remembrance_sub)
+            ) { on ->
+                p.edit().putBoolean(SahlPrayerStateClient.PREF_GENTLE_REMEMBRANCE, on).apply()
+            }
+        )
+        automation.addView(divider())
         val otpOpts = listOf(0 to getString(R.string.otp_off), 1 to getString(R.string.otp_1h), 24 to getString(R.string.otp_24h))
         var curOtp = Prefs.cleanCodesHours(this)
         var otpBadge: TextView? = null
