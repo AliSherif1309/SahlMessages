@@ -120,6 +120,9 @@
     <string name="previews_shown">ستُظهر إشعارات هذه المحادثة النص</string>
     <string name="set_hide">إخفاء نص الرسائل في الإشعارات (اضغط على «إظهار» للقراءة)</string>
     <string name="set_prayer_silence">كتم إشعارات الرسائل وقت الصلاة (عبر أذان سهل)</string>
+    <string name="set_gentle_remembrance">التذكير اللطيف</string>
+    <string name="set_gentle_remembrance_sub">إظهار زر الردود اللطيفة الاختيارية في المحادثات (مرتبط بأذان سهل)</string>
+    <string name="kind_replies_toggle">ردود لطيفة سريعة</string>
     <string name="mark_all_read">وضع علامة كمقروءة على جميع الرسائل</string>
     <string name="all_marked_read">تم وضع علامة كمقروءة على جميع الرسائل</string>
     <string name="no_unread">لا توجد رسائل غير مقروءة</string>

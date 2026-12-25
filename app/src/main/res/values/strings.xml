@@ -120,6 +120,9 @@
     <string name="previews_shown">Notifications for this chat will show the text</string>
     <string name="set_hide">Hide message text in notifications (tap Show to read)</string>
     <string name="set_prayer_silence">Silence message alerts during prayer (via Sahl Adhan)</string>
+    <string name="set_gentle_remembrance">Gentle Remembrance</string>
+    <string name="set_gentle_remembrance_sub">Show optional kind quick-reply chips in conversations (synced with Sahl Adhan)</string>
+    <string name="kind_replies_toggle">Kind quick replies</string>
     <string name="mark_all_read">Mark all as read</string>
     <string name="all_marked_read">All messages marked as read</string>
     <string name="no_unread">No unread messages</string>

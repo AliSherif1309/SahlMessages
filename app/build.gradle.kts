@@ -9,10 +9,8 @@ android {
         applicationId = "com.sahl.messages"
         minSdk = 29
         targetSdk = 35
-        // GitHub Actions run number becomes the version, so every release is newer
-        val run = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionCode = run
-        versionName = "1.$run"
+        versionCode = 67
+        versionName = "1.67"
     }
     // Release key comes from GitHub secrets (never stored in the repo)
     val ks = System.getenv("KEYSTORE_FILE")
@@ -27,7 +25,7 @@ android {
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
-            signingConfig = if (ks != null) signingConfigs.getByName("sahl") else signingConfigs.getByName("debug")
+            signingConfig = if (ks != null) signingConfigs.getByName("sahl") else null
         }
     }
     buildFeatures { buildConfig = true }

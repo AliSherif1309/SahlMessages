@@ -71,6 +71,11 @@ class ThreadActivity : SahlActivity() {
     private lateinit var schedBox: LinearLayout
     private var pendingSend: Runnable? = null
     private lateinit var suggestBox: LinearLayout
+    private lateinit var kindRepliesScroll: HorizontalScrollView
+    private lateinit var kindRepliesBox: LinearLayout
+    private lateinit var kindRepliesToggle: FrameLayout
+    private var kindRepliesExpanded = false
+    private var prayerState = SahlPrayerStateClient.fallbackState(SahlPrayerStateClient.isFridayToday())
     private lateinit var warnBox: TextView
     private var sims: List<Sim> = emptyList()
     private var subId = -1
@@ -244,12 +249,30 @@ class ThreadActivity : SahlActivity() {
         attachBox = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE; setPadding(px(16), px(6), px(16), 0) }
         root.addView(attachBox)
 
+        // Optional kind quick-reply strip (collapsed by default)
+        kindRepliesBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(px(12), px(4), px(12), px(2))
+        }
+        kindRepliesScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
+            addView(kindRepliesBox)
+        }
+        root.addView(kindRepliesScroll)
+
         // Compose bar
         val bar = LinearLayout(this).apply { gravity = Gravity.BOTTOM; setPadding(px(10), px(6), px(10), px(10)) }
-        bar.addView(iconButton(R.drawable.ic_add, 0, col(R.color.emerald), 46, 24) { pickImage() },
-            LinearLayout.LayoutParams(px(46), px(46)).apply { marginEnd = px(2); bottomMargin = px(4) })
-        bar.addView(iconButton(R.drawable.ic_note, 0, col(R.color.emerald), 42, 22) { showSnippets() },
-            LinearLayout.LayoutParams(px(42), px(42)).apply { marginEnd = px(4); bottomMargin = px(6) })
+        bar.addView(iconButton(R.drawable.ic_add, 0, col(R.color.emerald), 42, 22) { pickImage() },
+            LinearLayout.LayoutParams(px(42), px(42)).apply { marginEnd = px(2); bottomMargin = px(5) })
+        bar.addView(iconButton(R.drawable.ic_note, 0, col(R.color.emerald), 38, 20) { showSnippets() },
+            LinearLayout.LayoutParams(px(38), px(38)).apply { marginEnd = px(2); bottomMargin = px(7) })
+        kindRepliesToggle = iconButton(R.drawable.ic_moon, 0, col(R.color.emerald), 38, 19) { toggleKindReplies() }.apply {
+            contentDescription = getString(R.string.kind_replies_toggle)
+            visibility = View.GONE
+        }
+        bar.addView(kindRepliesToggle, LinearLayout.LayoutParams(px(38), px(38)).apply { marginEnd = px(4); bottomMargin = px(7) })
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = round(col(R.color.tonal), 24f, col(R.color.line))
@@ -277,10 +300,11 @@ class ThreadActivity : SahlActivity() {
         meta.addView(simChip); meta.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)); meta.addView(counter)
         box.addView(meta)
         bar.addView(box, LinearLayout.LayoutParams(0, -2, 1f))
-        bar.addView(iconButton(R.drawable.ic_send, col(R.color.emerald), 0xFFFFFFFF.toInt(), 50, 22) { send() }.apply {
+        bar.addView(iconButton(R.drawable.ic_send, col(R.color.emerald), 0xFFFFFFFF.toInt(), 48, 21) { send() }.apply {
             setOnLongClickListener { sendLater(); true }
-        }, LinearLayout.LayoutParams(px(50), px(50)).apply { marginStart = px(8); bottomMargin = px(2) })
+        }, LinearLayout.LayoutParams(px(48), px(48)).apply { marginStart = px(6); bottomMargin = px(2) })
         root.addView(bar)
+        updateKindRepliesVisibility()
         setContentView(root)
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 
@@ -385,7 +409,96 @@ class ThreadActivity : SahlActivity() {
     override fun onResume() {
         super.onResume()
         contentResolver.registerContentObserver(Telephony.Sms.CONTENT_URI, true, observer)
+        refreshPrayerState()
         load()
+    }
+
+    private fun refreshPrayerState() {
+        updateKindRepliesVisibility()
+        SahlPrayerStateClient.queryAsync(this) { state ->
+            if (isFinishing || isDestroyed) return@queryAsync
+            prayerState = state
+            updateKindRepliesVisibility()
+        }
+    }
+
+    private fun updateKindRepliesVisibility() {
+        if (!::kindRepliesToggle.isInitialized) return
+        val allowed = SahlPrayerStateClient.shouldShowQuickReplies(
+            localEnabled = SahlPrayerStateClient.isLocalEnabled(this),
+            state = prayerState
+        )
+        kindRepliesToggle.visibility = if (allowed) View.VISIBLE else View.GONE
+        if (!allowed) {
+            kindRepliesExpanded = false
+            kindRepliesScroll.visibility = View.GONE
+        } else if (kindRepliesExpanded) {
+            renderKindReplyChips()
+            kindRepliesScroll.visibility = View.VISIBLE
+        }
+        syncKindRepliesToggleStyle()
+    }
+
+    private fun syncKindRepliesToggleStyle() {
+        if (!::kindRepliesToggle.isInitialized) return
+        val iconView = kindRepliesToggle.getChildAt(0) as? ImageView
+        if (kindRepliesExpanded) {
+            kindRepliesToggle.background = round(col(R.color.tonal), 19f, col(R.color.gold))
+            iconView?.imageTintList = android.content.res.ColorStateList.valueOf(col(R.color.gold))
+        } else {
+            kindRepliesToggle.background = oval(0)
+            iconView?.imageTintList = android.content.res.ColorStateList.valueOf(col(R.color.emerald))
+        }
+    }
+
+    private fun toggleKindReplies() {
+        val allowed = SahlPrayerStateClient.shouldShowQuickReplies(
+            localEnabled = SahlPrayerStateClient.isLocalEnabled(this),
+            state = prayerState
+        )
+        if (!allowed) {
+            kindRepliesExpanded = false
+            kindRepliesScroll.visibility = View.GONE
+            syncKindRepliesToggleStyle()
+            return
+        }
+        kindRepliesExpanded = !kindRepliesExpanded
+        if (kindRepliesExpanded) {
+            renderKindReplyChips()
+            kindRepliesScroll.visibility = View.VISIBLE
+            kindRepliesScroll.post {
+                kindRepliesScroll.fullScroll(if (rtl) View.FOCUS_RIGHT else View.FOCUS_LEFT)
+            }
+        } else {
+            kindRepliesScroll.visibility = View.GONE
+        }
+        syncKindRepliesToggleStyle()
+    }
+
+    private fun renderKindReplyChips() {
+        val isArabic = resources.configuration.locales[0].language == "ar"
+        val chips = KindQuickReplies.chipsFor(isArabic, prayerState)
+        kindRepliesBox.removeAllViews()
+        for (chip in chips) {
+            val highlighted = KindQuickReplies.isContextHighlighted(chip, isArabic, prayerState)
+            val bg = if (highlighted) col(R.color.day_card) else col(R.color.tonal)
+            val stroke = if (highlighted) col(R.color.gold) else col(R.color.line)
+            val fg = if (highlighted) col(R.color.emerald) else col(R.color.text)
+            kindRepliesBox.addView(
+                text(chip, 13f, fg, highlighted).apply {
+                    background = round(bg, 16f, stroke)
+                    setPadding(px(14), px(7), px(14), px(7))
+                    setOnClickListener {
+                        input.setText(chip)
+                        input.setSelection(chip.length)
+                        kindRepliesExpanded = false
+                        kindRepliesScroll.visibility = View.GONE
+                        syncKindRepliesToggleStyle()
+                    }
+                }.press(16f),
+                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(6) }
+            )
+        }
     }
 
     override fun onPause() {
