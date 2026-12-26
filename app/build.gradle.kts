@@ -9,8 +9,8 @@ android {
         applicationId = "com.sahl.messages"
         minSdk = 29
         targetSdk = 35
-        versionCode = 67
-        versionName = "1.67"
+        versionCode = 68
+        versionName = "1.68"
     }
     // Release key comes from GitHub secrets (never stored in the repo)
     val ks = System.getenv("KEYSTORE_FILE")
