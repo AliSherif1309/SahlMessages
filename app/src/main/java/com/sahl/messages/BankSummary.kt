@@ -41,10 +41,13 @@ object BankSummary {
     private val amtAfter = Regex("([0-9][0-9,]*(?:\\.[0-9]{1,2})?)\\s*$curToken")
     private val balRegex = Regex("(?:avail\\.?\\s*bal(?:ance)?|bal(?:ance)?|الرصيد(?:\\s*المتاح)?|رصيدك|المتبقي)\\s*[:\\-]?\\s*(?:$curToken\\s*)?([0-9][0-9,]*(?:\\.[0-9]{1,2})?)(?:\\s*$curToken)?")
 
-    private val debitWords = Regex("(debit|debited|purchase|spent|pos|withdraw|withdrawn|atm|paid|payment|transfer(?:red)?\\s+to|charged|خصم|مشتريات|شراء|سحب|دفع|مدفوعات|حواله|تحويل\\s+إلى|تحويل\\s+الى)")
-    private val creditWords = Regex("(credit|credited|salary|deposit|deposited|received|refund|ايداع|إيداع|راتب|استرداد|تم ايداع|إضافة)")
+    private val debitWords = Regex("(debit|debited|purchase|spent|pos|withdraw|withdrawn|atm|paid|payment|transfer(?:red)?\\s+to|charged|خصم|مشتريات|شراء|سحب|دفع|مدفوعات|حواله|تحويل\\s+الي)")
+    private val creditWords = Regex("(credit|credited|salary|deposit|deposited|received|refund|ايداع|راتب|استرداد|تم ايداع|اضافه)")
 
     private val merchantRegex = Regex("(?:at|to|merchant|pos|لدى|في|عند|من)\\s+([a-z0-9\\u0600-\\u06FF &._/-]{2,32})")
+
+    internal fun matchesDebit(normalized: String): Boolean = debitWords.containsMatchIn(normalized)
+    internal fun matchesCredit(normalized: String): Boolean = creditWords.containsMatchIn(normalized)
 
     private fun normCurrency(raw: String): String = when (raw.lowercase(Locale.US)) {
         "qr", "qar", "ريال", "ر.ق" -> "QAR"

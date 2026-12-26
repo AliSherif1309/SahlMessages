@@ -27,7 +27,7 @@ object Assist {
         val base = java.time.Instant.ofEpochMilli(sent).atZone(ZoneId.systemDefault()).toLocalDate()
         var date: LocalDate? = null
         when {
-            Regex("\\b(tomorrow|tmrw)\\b|غدا|بكره|بكرة").containsMatchIn(t) -> date = base.plusDays(1)
+            Regex("\\b(tomorrow|tmrw)\\b|غدا|بكره").containsMatchIn(t) -> date = base.plusDays(1)
             Regex("\\btoday\\b|tonight|اليوم|الليله").containsMatchIn(t) -> date = base
         }
         if (date == null) Regex("(?<!\\d)(\\d{1,2})[/\\-.](\\d{1,2})(?:[/\\-.](\\d{2,4}))?(?!\\d)").find(t)?.let { m ->
@@ -214,17 +214,20 @@ object Places {
 /** Starred messages: kept with a copy of the text so the list opens instantly. */
 object Stars {
     data class Star(val key: String, val thread: Long, val address: String, val body: String, val date: Long)
+    @Volatile private var keysCache: Set<String>? = null
     private fun all(c: Context): JSONArray = try { JSONArray(Sahl.prefs(c).getString("stars", "[]")) } catch (e: Exception) { JSONArray() }
 
     fun list(c: Context): List<Star> { val a = all(c); return (0 until a.length()).map { a.getJSONObject(it) }
         .map { Star(it.getString("k"), it.getLong("t"), it.getString("a"), it.getString("b"), it.getLong("d")) }.sortedByDescending { it.date } }
-    fun keys(c: Context) = list(c).map { it.key }.toSet()
+    fun keys(c: Context): Set<String> = keysCache ?: list(c).map { it.key }.toSet().also { keysCache = it }
     fun isStarred(c: Context, key: String) = key in keys(c)
+    fun invalidateCache() { keysCache = null }
 
     fun toggle(c: Context, key: String, thread: Long, address: String, body: String, date: Long): Boolean {
         val l = list(c).toMutableList()
         val on = l.none { it.key == key }
         if (on) l.add(Star(key, thread, address, body, date)) else l.removeAll { it.key == key }
+        keysCache = l.map { it.key }.toSet()
         Sahl.prefs(c).edit().putString("stars", JSONArray(l.map { JSONObject().put("k", it.key).put("t", it.thread).put("a", it.address)
             .put("b", it.body).put("d", it.date) }).toString()).apply()
         return on

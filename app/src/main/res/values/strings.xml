@@ -173,6 +173,8 @@
     <string name="lock_chat">Lock chat</string>
     <string name="unlock_chat">Unlock chat</string>
     <string name="unlock_locked_chats">Unlock locked chats</string>
+    <string name="auth_unavailable">Couldn\'t verify your identity. Chat remains locked.</string>
+    <string name="pinned">Pinned</string>
     <string name="lock_now">Lock</string>
     <string name="locked_toast">Moved to Locked chats</string>
     <string name="unlocked_toast">Removed from Locked chats</string>

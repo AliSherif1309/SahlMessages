@@ -173,6 +173,8 @@
     <string name="lock_chat">قفل المحادثة</string>
     <string name="unlock_chat">إلغاء قفل المحادثة</string>
     <string name="unlock_locked_chats">فتح المحادثات المقفلة</string>
+    <string name="auth_unavailable">تعذّر التحقق من هويتك. تبقى المحادثة مقفلة.</string>
+    <string name="pinned">المثبتة</string>
     <string name="lock_now">قفل</string>
     <string name="locked_toast">تم النقل إلى المحادثات المقفلة</string>
     <string name="unlocked_toast">تمت الإزالة من المحادثات المقفلة</string>

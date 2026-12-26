@@ -184,6 +184,42 @@ object Norm {
 
     fun digits(s: String) = text(s).filter { it in '0'..'9' }
 
+    /** Finds original character ranges in [original] matching [query] after Arabic normalization. */
+    fun findNormalizedRanges(original: String, query: String): List<IntRange> {
+        val nq = text(query).trim()
+        if (nq.isEmpty() || original.isEmpty()) return emptyList()
+        val normChars = StringBuilder(original.length)
+        val origIndex = IntArray(original.length)
+        var nLen = 0
+        for (i in original.indices) {
+            val ch = original[i]
+            if (ch in '\u064B'..'\u0652' || ch == '\u0670' || ch == '\u0640') continue
+            val mapped = when (val lc = ch.lowercaseChar()) {
+                'أ', 'إ', 'آ', 'ٱ' -> 'ا'
+                'ة' -> 'ه'
+                'ى' -> 'ي'
+                'ؤ' -> 'و'
+                'ئ' -> 'ي'
+                in '٠'..'٩' -> '0' + (lc - '٠')
+                in '۰'..'۹' -> '0' + (lc - '۰')
+                else -> lc
+            }
+            normChars.append(mapped)
+            origIndex[nLen++] = i
+        }
+        val normStr = normChars.toString()
+        val ranges = ArrayList<IntRange>()
+        var idx = normStr.indexOf(nq)
+        while (idx >= 0) {
+            val start = origIndex[idx]
+            val endIdx = (idx + nq.length - 1).coerceAtMost(nLen - 1)
+            val end = origIndex[endIdx]
+            ranges.add(start..end)
+            idx = normStr.indexOf(nq, idx + nq.length)
+        }
+        return ranges
+    }
+
     /** Same number written as +974 5555 1234, 0097455551234 or 55551234 gives the same key. */
     fun phoneKey(s: String): String {
         val d = digits(s)
@@ -489,16 +525,20 @@ abstract class SahlActivity : Activity() {
             "com.sahl.phone",
             "com.sahl.contacts",
             "com.sahl.messages",
-            "com.sahl.adhan",
-            "com.aly.trueqibla",
-            "com.sahl.qibla",
-            "com.sahl.files",
-            "com.sahl.gallery",
             "com.sahl.camera",
-            "com.sahl.pdf",
+            "com.sahl.gallery",
+            "com.sahl.adhan",
+            "com.sahl.tasks",
+            "com.sahl.voice",
             "com.sahl.tools",
-            "com.sahl.timer",
-            "com.aly.sahlsync"
+            "com.sahl.pdf",
+            "com.aly.sahlpdf",
+            "com.sahl.files",
+            "com.sahl.qibla",
+            "com.aly.trueqibla",
+            "com.sahl.sync",
+            "com.aly.sahlsync",
+            "com.sahl.timer"
         )
         val pm = packageManager
         val ar = resources.configuration.locales[0].language == "ar"

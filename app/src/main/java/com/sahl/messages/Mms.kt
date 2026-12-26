@@ -28,16 +28,50 @@ data class MmsMsg(val id: Long, val threadId: Long, val date: Long, val box: Int
 object Pdu {
     class Reader(val b: ByteArray, var i: Int = 0) {
         fun more() = i < b.size
-        fun u8() = b[i++].toInt() and 0xFF
-        fun uintvar(): Int { var v = 0; while (true) { val x = u8(); v = (v shl 7) or (x and 0x7F); if (x and 0x80 == 0) return v } }
-        fun cstr(): String { val s = i; while (i < b.size && b[i] != 0.toByte()) i++; val r = String(b, s, i - s, Charsets.UTF_8); if (i < b.size) i++; return r }
+        fun remaining() = (b.size - i).coerceAtLeast(0)
+        fun u8(): Int = if (i < b.size) b[i++].toInt() and 0xFF else 0
+        fun uintvar(): Int {
+            var v = 0
+            var count = 0
+            while (i < b.size && count < 5) {
+                val x = u8()
+                v = (v shl 7) or (x and 0x7F)
+                count++
+                if (x and 0x80 == 0) return v
+            }
+            return v
+        }
+        fun cstr(): String {
+            val s = i
+            while (i < b.size && b[i] != 0.toByte()) i++
+            val r = String(b, s, (i - s).coerceAtLeast(0), Charsets.UTF_8)
+            if (i < b.size) i++
+            return r
+        }
         /** Reads one header value in its raw form (generic WSP rule). */
         fun value(): ByteArray {
+            if (!more()) return ByteArray(0)
             val f = b[i].toInt() and 0xFF
             return when {
-                f <= 30 -> { i++; val v = b.copyOfRange(i, i + f); i += f; v }
-                f == 31 -> { i++; val n = uintvar(); val v = b.copyOfRange(i, i + n); i += n; v }
-                f in 32..127 -> { val s = i; cstr(); b.copyOfRange(s, i) }
+                f <= 30 -> {
+                    i++
+                    val len = f.coerceAtMost(remaining())
+                    val v = b.copyOfRange(i, i + len)
+                    i += len
+                    v
+                }
+                f == 31 -> {
+                    i++
+                    val n = uintvar().coerceIn(0, remaining())
+                    val v = b.copyOfRange(i, i + n)
+                    i += n
+                    v
+                }
+                f in 32..127 -> {
+                    val s = i
+                    cstr()
+                    b.copyOfRange(s, i.coerceAtMost(b.size))
+                }
                 else -> { i++; byteArrayOf(f.toByte()) }
             }
         }
@@ -94,6 +128,7 @@ object Pdu {
 
     /** Content-type value → mime (handles the value-length form with parameters). */
     fun partMime(r: Reader): String {
+        if (!r.more()) return "application/octet-stream"
         val f = r.b[r.i].toInt() and 0xFF
         return if (f <= 31) mime(r.value()) else if (f >= 0x80) { r.i++; known[f and 0x7F] ?: "application/octet-stream" }
         else r.cstr().lowercase()
@@ -103,15 +138,19 @@ object Pdu {
 
     fun parts(b: ByteArray, start: Int): List<Part> {
         val out = ArrayList<Part>()
+        if (start < 0 || start >= b.size) return out
         val r = Reader(b, start)
         if (!r.more()) return out
-        val n = r.uintvar()
+        val n = r.uintvar().coerceIn(0, 64)
         repeat(n) {
-            val hl = r.uintvar(); val dl = r.uintvar()
+            if (!r.more()) return out
+            val hl = r.uintvar().coerceAtLeast(0)
+            val dl = r.uintvar().coerceAtLeast(0)
             val hs = r.i
+            if (hs + hl > b.size) return out
             val m = partMime(r)
             r.i = hs + hl
-            if (r.i + dl > b.size) return out
+            if (r.i + dl > b.size || r.i < 0) return out
             out.add(Part(m, b.copyOfRange(r.i, r.i + dl)))
             r.i += dl
         }
@@ -232,6 +271,7 @@ object Mms {
             }
         }
         val who = if (members.size > 1) Names.of(c, from).first ?: from else from
+        ThreadMemoryCache.invalidate(thread)
         Archive.unarchive(c, thread)
         if (!Spam.isSpam(c, thread, from, text, checkGuard = true) && !Prefs.muted(c, thread))
             Notify.message(c, from, if (text.isNotBlank()) text else Sahl.wrap(c).getString(R.string.photo), thread, if (members.size > 1) who else null, subId = sub)
@@ -276,27 +316,73 @@ object Mms {
                 .setData(msgUri ?: Uri.EMPTY).putExtra("file", name), PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             grant(c, MmsFileProvider.uri(c, name))
             manager(c, sub).sendMultimediaMessage(c, MmsFileProvider.uri(c, name), null, null, sent)
+            if (thread > 0L) {
+                ThreadMemoryCache.invalidate(thread)
+                Prefs.setLastSub(c, thread, sub)
+            }
             true
-        } catch (e: Exception) { false }
+        } catch (e: Exception) {
+            msgUri?.let { u ->
+                try {
+                    c.contentResolver.update(u, ContentValues().apply {
+                        put(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_FAILED)
+                    }, null, null)
+                } catch (_: Exception) { }
+            }
+            if (thread > 0L) ThreadMemoryCache.invalidate(thread)
+            false
+        }
     }
 
     /** Shrinks a picture so it fits carrier MMS limits (~300 KB). */
-    fun compress(c: Context, uri: Uri): ByteArray? = try {
-        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        c.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) }
-        var s = 1; while (maxOf(o.outWidth, o.outHeight) / s > 1600) s *= 2
-        val bmp = c.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = s }) }
-        if (bmp == null) null else {
-            var q = 85; var out: ByteArray
-            var b: Bitmap = bmp
-            while (true) {
-                val bo = ByteArrayOutputStream(); b.compress(Bitmap.CompressFormat.JPEG, q, bo); out = bo.toByteArray()
-                if (out.size <= 290_000) break
-                if (q > 50) q -= 15 else { b = Bitmap.createScaledBitmap(b, b.width * 3 / 4, b.height * 3 / 4, true) }
+    fun compress(c: Context, uri: Uri): ByteArray? {
+        return try {
+            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            c.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) }
+            if (o.outWidth <= 0 || o.outHeight <= 0) return null
+            var s = 1; while (maxOf(o.outWidth, o.outHeight) / s > 1600) s *= 2
+            var bmp = c.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = s }) }
+                ?: return null
+            try {
+                val orientation = c.contentResolver.openInputStream(uri)?.use {
+                    android.media.ExifInterface(it).getAttributeInt(
+                        android.media.ExifInterface.TAG_ORIENTATION,
+                        android.media.ExifInterface.ORIENTATION_NORMAL
+                    )
+                } ?: android.media.ExifInterface.ORIENTATION_NORMAL
+                val degrees = when (orientation) {
+                    android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+                if (degrees != 0f) {
+                    val matrix = android.graphics.Matrix().apply { postRotate(degrees) }
+                    val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+                    if (rotated != bmp) bmp.recycle()
+                    bmp = rotated
+                }
+            } catch (_: Exception) { }
+            try {
+                var q = 85; var out: ByteArray
+                while (true) {
+                    val bo = ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.JPEG, q, bo); out = bo.toByteArray()
+                    if (out.size <= 290_000) break
+                    if (q > 50) q -= 15 else {
+                        val nw = (bmp.width * 3 / 4).coerceAtLeast(1)
+                        val nh = (bmp.height * 3 / 4).coerceAtLeast(1)
+                        val scaled = Bitmap.createScaledBitmap(bmp, nw, nh, true)
+                        if (scaled != bmp) bmp.recycle()
+                        bmp = scaled
+                        if (nw <= 64 || nh <= 64) break
+                    }
+                }
+                out
+            } finally {
+                if (!bmp.isRecycled) bmp.recycle()
             }
-            out
-        }
-    } catch (e: Exception) { null }
+        } catch (e: Exception) { null }
+    }
 
     // ---------- Reading for the UI ----------
     fun text(c: Context, id: Long): Pair<String, List<Long>> {
@@ -444,6 +530,7 @@ class MmsSentReceiver : BroadcastReceiver() {
                 c.contentResolver.update(u, ContentValues().apply {
                     put(Telephony.Mms.MESSAGE_BOX, if (ok) Telephony.Mms.MESSAGE_BOX_SENT else Telephony.Mms.MESSAGE_BOX_FAILED)
                 }, null, null)
+                ThreadMemoryCache.clear()
             } catch (e: Exception) { }
         }
         intent.getStringExtra("file")?.let { File(c.cacheDir, it).delete() }

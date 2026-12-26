@@ -41,14 +41,28 @@ object Prefs {
     fun hideAll(c: Context) = Sahl.prefs(c).getBoolean("hide_previews", false)
     fun hiddenChat(c: Context, thread: Long) = thread.toString() in set(c, "hidden_chats")
     fun toggleHiddenChat(c: Context, thread: Long) = toggle(c, "hidden_chats", thread)
-    fun hidden(c: Context, thread: Long) = hideAll(c) || hiddenChat(c, thread) || ChatVault.isLockedThread(c, thread)
+    fun hidden(c: Context, thread: Long, address: String? = null): Boolean {
+        if (hideAll(c) || hiddenChat(c, thread) || ChatVault.isLockedThread(c, thread)) return true
+        if (!address.isNullOrBlank() && ChatVault.alignContactsVault(c)) {
+            val hiddenLookups = ChatVault.contactsVaultLookups(c)
+            if (hiddenLookups.isNotEmpty()) {
+                val lk = Names.info(c, address).lookup
+                if (!lk.isNullOrEmpty() && lk in hiddenLookups) return true
+            }
+        }
+        return false
+    }
+    fun lastSub(c: Context, thread: Long): Int = if (thread > 0L) Sahl.prefs(c).getInt("sub_t_$thread", -1) else -1
+    fun setLastSub(c: Context, thread: Long, subId: Int) {
+        if (thread > 0L && subId >= 0) Sahl.prefs(c).edit().putInt("sub_t_$thread", subId).apply()
+    }
 }
 
 /** Smart inbox: sorts conversations into Personal, Codes, Banks and Offers. */
 object Category {
     const val PERSONAL = 0; const val CODES = 1; const val BANKS = 2; const val OFFERS = 3
-    private val bank = Regex("(bank|qnb|cbq|qiib|qib|dukhan|doha ?bank|ahli|masraf|rayan|hsbc|debit|credit|card|account|a/c|transaction|purchase|withdraw|balance|qar|salary|transfer|بنك|مصرف|بطاقة|حساب|مبلغ|رصيد|خصم|إيداع|ايداع|تحويل|شراء|ريال)")
-    private val promo = Regex("(offer|discount|% ?off|sale|deal|promo|win|free|bonus|subscribe|unsubscribe|stop|عرض|خصم|تخفيض|مجان|اربح|اشترك|باقة|هدية)")
+    private val bank = Regex("(bank|qnb|cbq|qiib|qib|dukhan|doha ?bank|ahli|masraf|rayan|hsbc|debit|credit|card|account|a/c|transaction|purchase|withdraw|balance|qar|salary|transfer|بنك|مصرف|بطاقه|حساب|مبلغ|رصيد|خصم|ايداع|تحويل|شراء|ريال)")
+    private val promo = Regex("(offer|discount|% ?off|sale|deal|promo|win|free|bonus|subscribe|unsubscribe|stop|عرض|خصم|تخفيض|مجان|اربح|اشترك|باقه|هديه)")
 
     fun of(address: String, body: String, inContacts: Boolean): Int {
         val t = Norm.text(body)
@@ -63,22 +77,40 @@ object Category {
 
 /** Send later. */
 object Scheduled {
-    data class Item(val id: Long, val address: String, val body: String, val at: Long, val sub: Int)
+    private const val MAX_RETRIES = 3
+    data class Item(val id: Long, val address: String, val body: String, val at: Long, val sub: Int, val retries: Int = 0)
 
     fun all(c: Context): List<Item> {
         val a = try { JSONArray(Sahl.prefs(c).getString("scheduled", "[]")) } catch (e: Exception) { JSONArray() }
-        return (0 until a.length()).map { a.getJSONObject(it) }.map { Item(it.getLong("id"), it.getString("a"), it.getString("b"), it.getLong("t"), it.optInt("s", -1)) }
+        return (0 until a.length()).map { a.getJSONObject(it) }.map {
+            Item(it.getLong("id"), it.getString("a"), it.getString("b"), it.getLong("t"), it.optInt("s", -1), it.optInt("r", 0))
+        }
     }
     private fun save(c: Context, l: List<Item>) = Sahl.prefs(c).edit().putString("scheduled",
-        JSONArray(l.map { JSONObject().put("id", it.id).put("a", it.address).put("b", it.body).put("t", it.at).put("s", it.sub) }).toString()).apply()
+        JSONArray(l.map {
+            JSONObject().put("id", it.id).put("a", it.address).put("b", it.body).put("t", it.at).put("s", it.sub).put("r", it.retries)
+        }).toString()).apply()
 
     fun forThread(c: Context, address: String) = all(c).filter { Norm.phoneKey(it.address) == Norm.phoneKey(address) }
+
+    private fun scheduleAlarm(c: Context, id: Long, at: Long) {
+        val am = c.getSystemService(AlarmManager::class.java) ?: return
+        val p = pi(c, id)
+        val canExact = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            try { am.canScheduleExactAlarms() } catch (_: Exception) { false }
+        } else true
+        try {
+            if (canExact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, p)
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, p)
+        } catch (_: SecurityException) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, p)
+        }
+    }
 
     fun add(c: Context, address: String, body: String, at: Long, sub: Int) {
         val item = Item(System.currentTimeMillis(), address, body, at, sub)
         save(c, all(c) + item)
-        val am = c.getSystemService(AlarmManager::class.java) ?: return
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi(c, item.id))
+        scheduleAlarm(c, item.id, at)
     }
 
     fun cancel(c: Context, id: Long) {
@@ -90,9 +122,16 @@ object Scheduled {
         val b = newBody.trim()
         if (b.isEmpty()) return
         c.getSystemService(AlarmManager::class.java)?.cancel(pi(c, id))
-        save(c, all(c).map { if (it.id == id) it.copy(body = b, at = newAt) else it })
-        val am = c.getSystemService(AlarmManager::class.java) ?: return
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, newAt, pi(c, id))
+        save(c, all(c).map { if (it.id == id) it.copy(body = b, at = newAt, retries = 0) else it })
+        scheduleAlarm(c, id, newAt)
+    }
+
+    fun rescheduleAll(c: Context) {
+        val now = System.currentTimeMillis()
+        for (item in all(c)) {
+            if (item.at <= now + 30_000) sendDue(c)
+            else scheduleAlarm(c, item.id, item.at)
+        }
     }
 
     private fun pi(c: Context, id: Long) = PendingIntent.getBroadcast(c, (id % 1_000_000).toInt(),
@@ -102,8 +141,31 @@ object Scheduled {
         val now = System.currentTimeMillis()
         val (due, later) = all(c).partition { it.at <= now + 30_000 }
         if (due.isEmpty()) return
-        save(c, later)
-        for (i in due) Sms.send(c, i.address, i.body, i.sub)
+        val keep = later.toMutableList()
+        for (i in due) {
+            val ok = try { Sms.send(c, i.address, i.body, i.sub) } catch (_: Exception) { false }
+            if (!ok && i.retries < MAX_RETRIES) {
+                val retryAt = now + 2 * 60_000L
+                val updated = i.copy(at = retryAt, retries = i.retries + 1)
+                keep.add(updated)
+                scheduleAlarm(c, updated.id, retryAt)
+            }
+        }
+        save(c, keep)
+    }
+}
+
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(c: Context, intent: Intent) {
+        val act = intent.action ?: return
+        if (act == Intent.ACTION_BOOT_COMPLETED ||
+            act == "android.intent.action.QUICKBOOT_POWERON" ||
+            act == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            val pending = goAsync()
+            Thread {
+                try { Scheduled.rescheduleAll(c) } finally { pending.finish() }
+            }.start()
+        }
     }
 }
 
@@ -118,7 +180,10 @@ class ScheduledReceiver : BroadcastReceiver() {
 class DeliveredReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         val uri = intent.data ?: return
-        try { c.contentResolver.update(uri, ContentValues().apply { put(Telephony.Sms.STATUS, Telephony.Sms.STATUS_COMPLETE) }, null, null) } catch (e: Exception) { }
+        try {
+            c.contentResolver.update(uri, ContentValues().apply { put(Telephony.Sms.STATUS, Telephony.Sms.STATUS_COMPLETE) }, null, null)
+            ThreadMemoryCache.clear()
+        } catch (e: Exception) { }
     }
 }
 
@@ -138,7 +203,11 @@ object Cleanup {
                 "${Telephony.Sms.DATE}<?", arrayOf(cutoff.toString()), null)?.use {
                 while (it.moveToNext()) if (Sms.otp(it.getString(1) ?: "") != null) ids.add(it.getLong(0))
             }
-            if (ids.isNotEmpty()) c.contentResolver.delete(Telephony.Sms.CONTENT_URI, "${Telephony.Sms._ID} IN (${ids.joinToString(",")})", null)
+            if (ids.isNotEmpty()) {
+                for (chunk in ids.chunked(500)) {
+                    c.contentResolver.delete(Telephony.Sms.CONTENT_URI, "${Telephony.Sms._ID} IN (${chunk.joinToString(",")})", null)
+                }
+            }
         } catch (e: Exception) { }
     }
 }

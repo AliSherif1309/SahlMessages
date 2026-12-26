@@ -46,17 +46,24 @@ data class Sim(val subId: Int, val label: String)
 /** Names come from Sahl Contacts (Sahl Union), Android contacts, or Sahl Phone's fetched caller names. */
 object Names {
     data class Info(val name: String?, val photo: String?, val saved: Boolean, val lookup: String? = null)
-    private val cache = ConcurrentHashMap<String, Info>()
-    fun cachedInfo(number: String): Info = if (number.isBlank()) Info(null, null, false) else cache[number] ?: Info(null, null, false)
+    private const val MAX_CACHE_SIZE = 500
+    private val cacheLock = Any()
+    private val cache = object : LinkedHashMap<String, Info>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Info>?): Boolean =
+            size > MAX_CACHE_SIZE
+    }
+    fun cachedInfo(number: String): Info = if (number.isBlank()) Info(null, null, false) else synchronized(cacheLock) { cache[number] } ?: Info(null, null, false)
     fun cached(number: String): Pair<String?, String?> = cachedInfo(number).let { it.name to it.photo }
     fun seed(list: List<Conversation>) {
-        for (c in list) if (!c.group && c.address.isNotBlank() && c.name != null && !cache.containsKey(c.address)) {
-            cache[c.address] = Info(c.name, c.photo, c.saved, c.lookup)
+        synchronized(cacheLock) {
+            for (c in list) if (!c.group && c.address.isNotBlank() && c.name != null && !cache.containsKey(c.address)) {
+                cache[c.address] = Info(c.name, c.photo, c.saved, c.lookup)
+            }
         }
     }
     fun info(c: Context, number: String): Info {
         if (number.isBlank()) return Info(null, null, false)
-        cache[number]?.let { return it }
+        synchronized(cacheLock) { cache[number] }?.let { return it }
         var r = Info(null, null, false)
         try {
             c.contentResolver.query(Uri.parse(Sahl.CONTACTS_UNION + "/lookup/" + Uri.encode(number)), null, null, null, null)?.use {
@@ -74,12 +81,12 @@ object Names {
                 if (it.moveToFirst()) r = Info(it.getString(0)?.takeIf { s -> s.isNotBlank() }, null, it.getInt(1) == 1)
             }
         } catch (e: Exception) { }
-        cache[number] = r
+        synchronized(cacheLock) { cache[number] = r }
         return r
     }
 
     fun of(c: Context, number: String): Pair<String?, String?> = info(c, number).let { it.name to it.photo }
-    fun clear() = cache.clear()
+    fun clear() = synchronized(cacheLock) { cache.clear() }
 }
 
 @SuppressLint("MissingPermission")
@@ -94,10 +101,22 @@ object Sms {
     fun myNumbers(c: Context): Set<String> =
         (Sahl.prefs(c).getString("my_numbers", "") ?: "").split(',', ' ', '\n').map { Norm.phoneKey(it) }.filter { it.length >= 7 }.toSet()
 
+    private val piReqCode = java.util.concurrent.atomic.AtomicInteger(1000)
+
+    fun copySensitive(c: Context, label: String, text: String) {
+        val clip = ClipData.newPlainText(label, text)
+        if (Build.VERSION.SDK_INT >= 33) {
+            clip.description.extras = android.os.PersistableBundle().apply {
+                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
+        c.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+    }
+
     fun saveCache(c: Context, l: List<Conversation>) {
         val a = org.json.JSONArray()
         for (cv in l.take(60)) a.put(org.json.JSONObject().put("t", cv.threadId).put("a", cv.address).put("s", cv.snippet).put("d", cv.date)
-            .put("u", cv.unread).put("n", cv.name ?: "").put("p", cv.photo ?: "").put("c", cv.category).put("pin", cv.pinned).put("m", cv.muted)
+            .put("u", cv.unread).put("o", cv.outgoing).put("n", cv.name ?: "").put("p", cv.photo ?: "").put("c", cv.category).put("pin", cv.pinned).put("m", cv.muted)
             .put("g", org.json.JSONArray(cv.members)).put("sub", cv.subId).put("lk", cv.lookup ?: ""))
         Sahl.prefs(c).edit().putString("list_cache", a.toString()).apply()
     }
@@ -106,7 +125,7 @@ object Sms {
         val a = org.json.JSONArray(Sahl.prefs(c).getString("list_cache", "[]"))
         (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("s", "").isNotBlank() }.map { o ->
             val g = o.optJSONArray("g"); val members = if (g == null) emptyList() else (0 until g.length()).map { g.getString(it) }
-            Conversation(o.getLong("t"), o.getString("a"), o.getString("s"), o.getLong("d"), o.getInt("u"), false,
+            Conversation(o.getLong("t"), o.getString("a"), o.getString("s"), o.getLong("d"), o.getInt("u"), o.optBoolean("o", false),
                 o.getString("n").ifEmpty { null }, o.getString("p").ifEmpty { null }, o.getInt("c"), o.getBoolean("pin"), o.getBoolean("m"), members,
                 subId = o.optInt("sub", -1), lookup = o.optString("lk").ifEmpty { null })
         }
@@ -138,21 +157,24 @@ object Sms {
             }
         } catch (e: Exception) { }
         val threadSub = HashMap<Long, Int>()
-        if (sims(c).size > 1) {
-            try {
-                cr.query(Telephony.Sms.CONTENT_URI, arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.SUBSCRIPTION_ID),
-                    null, null, Telephony.Sms.DATE + " DESC")?.use {
-                    var n = 0
-                    while (it.moveToNext() && n++ < 1500) {
-                        val tid = it.getLong(0)
-                        if (tid !in threadSub) {
-                            val sub = it.getInt(1)
-                            if (sub >= 0) threadSub[tid] = sub
-                        }
+        val threadOutgoing = HashMap<Long, Boolean>()
+        val multiSim = sims(c).size > 1
+        try {
+            cr.query(Telephony.Sms.CONTENT_URI, arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.TYPE, Telephony.Sms.SUBSCRIPTION_ID),
+                null, null, Telephony.Sms.DATE + " DESC")?.use {
+                var n = 0
+                while (it.moveToNext() && n++ < 1500) {
+                    val tid = it.getLong(0)
+                    if (tid !in threadOutgoing) {
+                        threadOutgoing[tid] = it.getInt(1) != Telephony.Sms.MESSAGE_TYPE_INBOX
+                    }
+                    if (multiSim && tid !in threadSub) {
+                        val sub = it.getInt(2)
+                        if (sub >= 0) threadSub[tid] = sub
                     }
                 }
-            } catch (e: Exception) { }
-        }
+            }
+        } catch (e: Exception) { }
         val mine = myNumbers(c)
         val photo = Sahl.wrap(c).getString(R.string.photo)
         val out = ArrayList<Conversation>()
@@ -175,7 +197,7 @@ object Sms {
                 val name = if (members.size > 1) groupName(c, members, lookupContacts) else info?.name
                 val ph = info?.photo
                 val saved = members.size > 1 || (info?.saved == true)
-                out.add(Conversation(t, addr, snippet, it.getLong(1), unread[t] ?: 0, false, name, ph,
+                out.add(Conversation(t, addr, snippet, it.getLong(1), unread[t] ?: 0, threadOutgoing[t] ?: false, name, ph,
                     category = if (members.size > 1) Category.PERSONAL else Category.of(members[0], snippet, saved),
                     pinned = Prefs.pinned(c, t), muted = Prefs.muted(c, t),
                     members = if (members.size > 1) members else emptyList(), photoMsg = snippet == photo, saved = saved,
@@ -443,16 +465,20 @@ object Sms {
             val m = manager(c, sub)
             val parts = m.divideMessage(text)
             val sent = ArrayList<PendingIntent>()
-            for (i in parts.indices) sent.add(PendingIntent.getBroadcast(c, (System.nanoTime() % 100000).toInt() + i,
+            for (i in parts.indices) sent.add(PendingIntent.getBroadcast(c, piReqCode.incrementAndGet(),
                 Intent(c, SentReceiver::class.java).setData(uri ?: Uri.EMPTY).putExtra("last", i == parts.size - 1),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-            val delivered = if (Prefs.deliveryReports(c) && uri != null) ArrayList(parts.indices.map { i ->
-                PendingIntent.getBroadcast(c, (System.nanoTime() % 100000).toInt() + 500 + i, Intent(c, DeliveredReceiver::class.java).setData(uri),
+            val delivered = if (Prefs.deliveryReports(c) && uri != null) ArrayList(parts.indices.map { _ ->
+                PendingIntent.getBroadcast(c, piReqCode.incrementAndGet(), Intent(c, DeliveredReceiver::class.java).setData(uri),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }) else null
             if (uri != null && delivered != null) try {
                 c.contentResolver.update(uri, ContentValues().apply { put(Telephony.Sms.STATUS, Telephony.Sms.STATUS_PENDING) }, null, null)
             } catch (e: Exception) { }
             m.sendMultipartTextMessage(address, null, parts, sent, delivered)
+            existingThreadFor(c, address).takeIf { it > 0L }?.let { tid ->
+                ThreadMemoryCache.invalidate(tid)
+                Prefs.setLastSub(c, tid, sub)
+            }
             true
         } catch (e: Exception) {
             uri?.let { u -> c.contentResolver.update(u, ContentValues().apply { put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_FAILED) }, null, null) }
@@ -460,11 +486,54 @@ object Sms {
         }
     }
 
-    /** One-time codes: "Your code is 482913" → 482913 */
+    private val otpTrigger = Regex("(code|otp|pin|password|passcode|2fa|one[- ]?time|verification|رمز|كود|كلمه|تحقق|تفعيل)")
+    private val otpDigits = Regex("(?<!\\d)(\\d{4,8})(?!\\d)")
+    private val cardPrefix = Regex("(?:ending(?:\\s+in)?|card|account|last\\s*4|x{2,}|\\*{2,}|بطاقه|بطاقتك|البطاقه|تنتهي|منتهيه)\\s*[:\\-#]?\\s*$")
+    private val yearRegex = Regex("^(?:199\\d|20[0-9]\\d)$")
+
+    /** One-time codes with trigger proximity scoring and false-positive filtering. */
     fun otp(body: String): String? {
         val t = Norm.text(body)
-        if (!Regex("(code|otp|pin|password|verification|رمز|كود|كلمة)").containsMatchIn(t)) return null
-        return Regex("(?<!\\d)(\\d{4,8})(?!\\d)").find(t)?.groupValues?.get(1)
+        val triggers = otpTrigger.findAll(t).toList()
+        if (triggers.isEmpty()) return null
+        val candidates = otpDigits.findAll(t).toList()
+        if (candidates.isEmpty()) return null
+
+        var bestCode: String? = null
+        var bestScore = Int.MIN_VALUE
+        for (m in candidates) {
+            val code = m.groupValues[1]
+            val before = t.substring((m.range.first - 24).coerceAtLeast(0), m.range.first)
+            if (cardPrefix.containsMatchIn(before)) continue
+            val isYear = code.length == 4 && yearRegex.matches(code)
+
+            // Closest distance to any OTP trigger word
+            var minDist = Int.MAX_VALUE
+            for (tr in triggers) {
+                val dist = when {
+                    m.range.first >= tr.range.last -> m.range.first - tr.range.last
+                    tr.range.first >= m.range.last -> tr.range.first - m.range.last
+                    else -> 0
+                }
+                if (dist < minDist) minDist = dist
+            }
+            if (isYear && minDist > 12) continue
+
+            var score = 100 - minDist
+            if (isYear) score -= 60
+            // Slight preference for 6-digit OTPs, then 5/4/7/8
+            score += when (code.length) {
+                6 -> 15
+                5 -> 10
+                4 -> 5
+                else -> 3
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestCode = code
+            }
+        }
+        return bestCode
     }
 }
 
@@ -478,6 +547,7 @@ class SentReceiver : BroadcastReceiver() {
             c.contentResolver.update(uri, ContentValues().apply {
                 put(Telephony.Sms.TYPE, if (ok) Telephony.Sms.MESSAGE_TYPE_SENT else Telephony.Sms.MESSAGE_TYPE_FAILED)
             }, null, null)
+            ThreadMemoryCache.clear()
         } catch (e: Exception) { }
         if (!ok) Toast.makeText(c, Sahl.wrap(c).getString(R.string.send_failed), Toast.LENGTH_LONG).show()
     }
@@ -502,6 +572,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                     if (sub >= 0) put(Telephony.Sms.SUBSCRIPTION_ID, sub)
                 })
                 val tid = Sms.threadFor(c, address)
+                ThreadMemoryCache.invalidate(tid)
                 Archive.unarchive(c, tid)
                 if (!Spam.isSpam(c, tid, address, body, checkGuard = true) && !Prefs.muted(c, tid)) Notify.message(c, address, body, threadId = tid, subId = sub)
             } catch (e: Exception) { } finally { pending.finish() }
@@ -523,12 +594,18 @@ class MmsDeliverReceiver : BroadcastReceiver() {
 class HeadlessSmsSendService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        try {
-            val text = intent?.getStringExtra(Intent.EXTRA_TEXT)
-            val to = intent?.data?.schemeSpecificPart?.split(';', ',')?.firstOrNull()
-            if (!text.isNullOrBlank() && !to.isNullOrBlank()) Sms.send(this, to, text)
-        } catch (e: Exception) { }
-        stopSelf(startId)
+        val text = intent?.getStringExtra(Intent.EXTRA_TEXT)
+        val raw = intent?.data?.schemeSpecificPart ?: ""
+        val to = Uri.decode(raw).substringBefore('?').split(';', ',').firstOrNull()?.trim()
+        if (!text.isNullOrBlank() && !to.isNullOrBlank()) {
+            val app = applicationContext
+            Thread {
+                try { Sms.send(app, to, text) } catch (_: Exception) { }
+                stopSelf(startId)
+            }.start()
+        } else {
+            stopSelf(startId)
+        }
         return START_NOT_STICKY
     }
 }
@@ -606,7 +683,7 @@ object Notify {
         val lines = (p.getString("n_$id", "") ?: "").split('\u0001').filter { it.isNotEmpty() }
         if (lines.isEmpty() || address.isEmpty()) return
         val body = lines.last()
-        val hidden = !reveal && Prefs.hidden(c, thread)
+        val hidden = !reveal && Prefs.hidden(c, thread, address)
         val name = Names.of(c, address).first ?: address
         val open = PendingIntent.getActivity(c, id, Intent(c, ThreadActivity::class.java).putExtra("thread", thread).putExtra("address", address)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -710,16 +787,42 @@ class ActionReceiver : BroadcastReceiver() {
             "reply" -> {
                 val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notify.KEY_REPLY)?.toString() ?: return
                 val address = intent.getStringExtra("address") ?: return
-                Sms.send(c, address, text)
-                Sms.markRead(c, thread); Notify.clear(c, thread)
+                val pending = goAsync()
+                Thread {
+                    try {
+                        val sub = Prefs.lastSub(c, thread).takeIf { it >= 0 }
+                            ?: Sahl.prefs(c).getInt("ns_${thread.toInt()}", -1)
+                        Sms.send(c, address, text, sub)
+                        Sms.markRead(c, thread)
+                        ThreadMemoryCache.invalidate(thread)
+                        Notify.clear(c, thread)
+                    } catch (_: Exception) { } finally { pending.finish() }
+                }.start()
             }
-            "read" -> { Sms.markRead(c, thread); Notify.clear(c, thread) }
+            "read" -> {
+                val pending = goAsync()
+                Thread {
+                    try {
+                        Sms.markRead(c, thread)
+                        ThreadMemoryCache.invalidate(thread)
+                        Notify.clear(c, thread)
+                    } catch (_: Exception) { } finally { pending.finish() }
+                }.start()
+            }
             "show" -> Notify.reveal(c, thread)
             "hide" -> Notify.hide(c, thread)
             "copy" -> {
-                c.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("code", intent.getStringExtra("code")))
+                val code = intent.getStringExtra("code") ?: ""
+                Sms.copySensitive(c, "code", code)
                 Toast.makeText(c, Sahl.wrap(c).getString(R.string.copied), Toast.LENGTH_SHORT).show()
-                Sms.markRead(c, thread); Notify.clear(c, thread)
+                val pending = goAsync()
+                Thread {
+                    try {
+                        Sms.markRead(c, thread)
+                        ThreadMemoryCache.invalidate(thread)
+                        Notify.clear(c, thread)
+                    } catch (_: Exception) { } finally { pending.finish() }
+                }.start()
             }
         }
     }

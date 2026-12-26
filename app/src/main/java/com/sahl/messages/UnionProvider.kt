@@ -24,10 +24,17 @@ class UnionProvider : ContentProvider() {
         val limit = uri.getQueryParameter("limit")?.toIntOrNull()?.coerceIn(1, 200) ?: 30
         return try {
             val thread = Sms.existingThreadFor(c, number)
-            if (thread > 0) c.contentResolver.query(Telephony.Sms.CONTENT_URI, arrayOf(Telephony.Sms.DATE, Telephony.Sms.TYPE, Telephony.Sms.BODY),
-                "${Telephony.Sms.THREAD_ID}=?", arrayOf(thread.toString()), Telephony.Sms.DATE + " DESC")?.use {
-                while (it.moveToNext() && out.count < limit)
-                    out.addRow(arrayOf<Any>(it.getLong(0), if (it.getInt(1) == Telephony.Sms.MESSAGE_TYPE_INBOX) 1 else 2, it.getString(2) ?: ""))
+            if (thread > 0) {
+                val hiddenLookups = ChatVault.contactsVaultLookups(c)
+                val lookup = if (hiddenLookups.isNotEmpty()) Names.info(c, number).lookup else null
+                if (!ChatVault.unlocked() && ChatVault.isLocked(c, thread, lookup, hiddenLookups)) {
+                    return out
+                }
+                c.contentResolver.query(Telephony.Sms.CONTENT_URI, arrayOf(Telephony.Sms.DATE, Telephony.Sms.TYPE, Telephony.Sms.BODY),
+                    "${Telephony.Sms.THREAD_ID}=?", arrayOf(thread.toString()), Telephony.Sms.DATE + " DESC")?.use {
+                    while (it.moveToNext() && out.count < limit)
+                        out.addRow(arrayOf<Any>(it.getLong(0), if (it.getInt(1) == Telephony.Sms.MESSAGE_TYPE_INBOX) 1 else 2, it.getString(2) ?: ""))
+                }
             }
             out
         } catch (e: Exception) { out }
@@ -39,14 +46,22 @@ class UnionProvider : ContentProvider() {
         val out = MatrixCursor(arrayOf("kind", "title", "subtitle", "date", "action", "key", "value", "package"))
         val q = (uri.getQueryParameter("q") ?: "").trim()
         if (q.length < 2) return out
+        val vaultLocked = !ChatVault.unlocked()
+        val hiddenLookups = if (vaultLocked) ChatVault.contactsVaultLookups(c) else emptySet()
         try {
-            c.contentResolver.query(Telephony.Sms.CONTENT_URI, arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
+            c.contentResolver.query(Telephony.Sms.CONTENT_URI, arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
                 "${Telephony.Sms.BODY} LIKE ?", arrayOf("%$q%"), Telephony.Sms.DATE + " DESC")?.use {
                 while (it.moveToNext() && out.count < 15) {
-                    val a = it.getString(0) ?: continue; val b = it.getString(1) ?: ""
+                    val tid = it.getLong(0)
+                    val a = it.getString(1) ?: continue
+                    if (vaultLocked) {
+                        val lookup = if (hiddenLookups.isNotEmpty()) Names.info(c, a).lookup else null
+                        if (ChatVault.isLocked(c, tid, lookup, hiddenLookups)) continue
+                    }
+                    val b = it.getString(2) ?: ""
                     val i = b.indexOf(q, ignoreCase = true).coerceAtLeast(0)
                     val snippet = (if (i > 30) "…" + b.substring(i - 30) else b).replace('\n', ' ').take(120)
-                    out.addRow(arrayOf<Any>("message", Names.of(c, a).first ?: a, snippet, it.getLong(2), "com.sahl.messages.action.OPEN", "address", a, c.packageName))
+                    out.addRow(arrayOf<Any>("message", Names.of(c, a).first ?: a, snippet, it.getLong(3), "com.sahl.messages.action.OPEN", "address", a, c.packageName))
                 }
             }
         } catch (e: Exception) { }
