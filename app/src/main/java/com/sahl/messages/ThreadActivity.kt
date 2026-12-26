@@ -114,6 +114,28 @@ class ThreadActivity : SahlActivity() {
         if (::loadingSpinner.isInitialized) loadingSpinner.visibility = View.GONE
     }
 
+    private data class SmartChipMeta(
+        val otp: String?,
+        val whenAt: java.time.LocalDateTime?,
+        val mapsUri: Uri?,
+        val track: Assist.Track?,
+        val iban: String?,
+        val ref: String?,
+        val urls: List<Pair<String, String>>
+    )
+    private val smartChipCache = LruCache<Long, SmartChipMeta>(200)
+    private var vaultVerified = false
+    private var contactsReceiverRegistered = false
+    private val contactsReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            if (intent?.getStringExtra(Sahl.EXTRA_EVENT) == Sahl.EVENT_CONTACTS_CHANGED) {
+                Names.clear()
+                if (thread > 0L && msgs.isNotEmpty()) loadAsyncMetadata(thread, msgs)
+            }
+        }
+    }
+    private var remoteSearchGen = 0
+    private var remoteMatchIds: List<Long> = emptyList()
     private val observer = object : ContentObserver(main) {
         override fun onChange(selfChange: Boolean) = onChange(selfChange, null)
         override fun onChange(selfChange: Boolean, uri: Uri?) {
@@ -306,7 +328,23 @@ class ThreadActivity : SahlActivity() {
         root.addView(bar)
         updateKindRepliesVisibility()
         setContentView(root)
-        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        if (Build.VERSION.SDK_INT < 30) {
+            @Suppress("DEPRECATION")
+            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+
+        val isInitiallyLocked = thread > 0L && ChatVault.isLockedThread(this, thread) && !ChatVault.unlocked()
+        if (isInitiallyLocked) {
+            vaultVerified = false
+            ChatVault.unlock(this, ok = {
+                vaultVerified = true
+                if (thread > 0L) load()
+            }, onCancel = {
+                finish()
+            })
+        } else {
+            vaultVerified = true
+        }
 
         val bodyExtra = intent.getStringExtra("body")
         if (bodyExtra != null) {
@@ -324,7 +362,7 @@ class ThreadActivity : SahlActivity() {
             searchBar.visibility = View.VISIBLE
             searchInput.setText(q)
         }
-        if (thread > 0L) {
+        if (thread > 0L && vaultVerified) {
             ThreadMemoryCache.get(thread)?.let { cached ->
                 msgs = cached.items
                 hasMoreOlder = cached.hasMoreOlder
@@ -337,7 +375,8 @@ class ThreadActivity : SahlActivity() {
             }
         }
         sims = Sms.sims(this)
-        subId = Sms.defaultSub()
+        val rememberedSub = Prefs.lastSub(this, thread)
+        subId = if (rememberedSub >= 0) rememberedSub else Sms.defaultSub()
         if (sims.size > 1) { simChip.visibility = View.VISIBLE; if (sims.none { it.subId == subId }) subId = sims[0].subId; showSim() }
 
         // Resolve thread ID and contact metadata off the main thread.
@@ -409,8 +448,18 @@ class ThreadActivity : SahlActivity() {
     override fun onResume() {
         super.onResume()
         contentResolver.registerContentObserver(Telephony.Sms.CONTENT_URI, true, observer)
+        contentResolver.registerContentObserver(Telephony.MmsSms.CONTENT_URI, true, observer)
+        if (!contactsReceiverRegistered) {
+            val filter = android.content.IntentFilter(Sahl.ACTION_EVENT)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(contactsReceiver, filter, Sahl.PERMISSION, null, android.content.Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(contactsReceiver, filter, Sahl.PERMISSION, null)
+            }
+            contactsReceiverRegistered = true
+        }
         refreshPrayerState()
-        load()
+        if (vaultVerified) load()
     }
 
     private fun refreshPrayerState() {
@@ -504,6 +553,10 @@ class ThreadActivity : SahlActivity() {
     override fun onPause() {
         super.onPause()
         contentResolver.unregisterContentObserver(observer)
+        if (contactsReceiverRegistered) {
+            try { unregisterReceiver(contactsReceiver) } catch (_: Exception) { }
+            contactsReceiverRegistered = false
+        }
         saveDraftNow()
     }
 
@@ -525,7 +578,9 @@ class ThreadActivity : SahlActivity() {
     private fun nextSim() {
         if (sims.size < 2) return
         val i = sims.indexOfFirst { it.subId == subId }
-        subId = sims[(i + 1) % sims.size].subId; showSim()
+        subId = sims[(i + 1) % sims.size].subId
+        Prefs.setLastSub(this, thread, subId)
+        showSim()
     }
 
     private fun updateCounter() {
@@ -893,6 +948,8 @@ class ThreadActivity : SahlActivity() {
     private fun recomputeMatches(jumpToLatest: Boolean) {
         val q = Norm.text(searchQuery).trim()
         if (q.isEmpty()) {
+            remoteSearchGen++
+            remoteMatchIds = emptyList()
             matchPositions = emptyList()
             matchIndex = -1
             searchCount.text = ""
@@ -904,12 +961,43 @@ class ThreadActivity : SahlActivity() {
             matchIndex = -1
             searchCount.text = getString(R.string.no_matches)
             adapter.notifyDataSetChanged()
-            return
+        } else {
+            if (jumpToLatest || matchIndex !in matchPositions.indices) {
+                matchIndex = matchPositions.lastIndex
+            }
+            jumpToMatch()
         }
-        if (jumpToLatest || matchIndex !in matchPositions.indices) {
-            matchIndex = matchPositions.lastIndex
+        // Also search full SQLite SMS history for older pages not yet loaded
+        val tid = thread
+        val rawQ = searchQuery.trim()
+        if (tid > 0L && hasMoreOlder && rawQ.length >= 2) {
+            val gen = ++remoteSearchGen
+            runBg({
+                val ids = ArrayList<Long>()
+                try {
+                    contentResolver.query(
+                        Telephony.Sms.CONTENT_URI,
+                        arrayOf(Telephony.Sms._ID),
+                        "${Telephony.Sms.THREAD_ID}=? AND ${Telephony.Sms.BODY} LIKE ?",
+                        arrayOf(tid.toString(), "%$rawQ%"),
+                        "${Telephony.Sms.DATE} DESC"
+                    )?.use { cur ->
+                        while (cur.moveToNext() && ids.size < 100) ids.add(cur.getLong(0))
+                    }
+                } catch (_: Exception) { }
+                ids
+            }) { ids ->
+                if (gen != remoteSearchGen || searchQuery.trim() != rawQ) return@runBg
+                remoteMatchIds = ids
+                if (ids.isNotEmpty() && matchPositions.isEmpty()) {
+                    highlightMsgId = ids.first()
+                    scrollToBottomOnNextLoad = false
+                    loadOlderMessages()
+                } else if (ids.size > matchPositions.size && matchPositions.isNotEmpty()) {
+                    searchCount.text = "${matchIndex + 1} / ${maxOf(matchPositions.size, ids.size)}"
+                }
+            }
         }
-        jumpToMatch()
     }
 
     private fun stepMatch(delta: Int) {
@@ -932,16 +1020,14 @@ class ThreadActivity : SahlActivity() {
     private fun highlightText(body: String): CharSequence {
         val q = searchQuery.trim()
         if (q.isEmpty()) return body
+        val ranges = Norm.findNormalizedRanges(body, q)
+        if (ranges.isEmpty()) return body
         val sp = SpannableString(body)
-        val lowerBody = body.lowercase()
-        val lowerQ = q.lowercase()
-        var idx = lowerBody.indexOf(lowerQ)
         val bg = col(R.color.gold)
         val fg = 0xFF1B2A26.toInt()
-        while (idx >= 0) {
-            sp.setSpan(BackgroundColorSpan(bg), idx, idx + lowerQ.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            sp.setSpan(ForegroundColorSpan(fg), idx, idx + lowerQ.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            idx = lowerBody.indexOf(lowerQ, idx + lowerQ.length)
+        for (r in ranges) {
+            sp.setSpan(BackgroundColorSpan(bg), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sp.setSpan(ForegroundColorSpan(fg), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         return sp
     }
@@ -1236,8 +1322,10 @@ class ThreadActivity : SahlActivity() {
         tv.post { tv.requestFocus() }
     }
 
-    private fun copy(s: String) {
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("text", s)); toast(R.string.copied)
+    private fun copy(s: String, sensitive: Boolean = false) {
+        if (sensitive) Sms.copySensitive(this, "code", s)
+        else getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("text", s))
+        toast(R.string.copied)
     }
 
     private fun msgActions(m: Msg) {
@@ -1252,7 +1340,7 @@ class ThreadActivity : SahlActivity() {
             Triple(R.drawable.ic_share, getString(R.string.share)) {
                 try { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, m.body), getString(R.string.share))) } catch (e: Exception) { }
             })
-        Sms.otp(m.body)?.let { code -> items.add(0, Triple(R.drawable.ic_lock, getString(R.string.copy_code, code)) { copy(code) }) }
+        Sms.otp(m.body)?.let { code -> items.add(0, Triple(R.drawable.ic_lock, getString(R.string.copy_code, code)) { copy(code, sensitive = true) }) }
         if (m.failed) items.add(0, Triple(R.drawable.ic_send, getString(R.string.retry)) {
             Thread { Sms.deleteMessage(this, m.id); Sms.send(this, address, m.body, subId); runOnUiThread { load() } }.start()
         })
@@ -1264,6 +1352,17 @@ class ThreadActivity : SahlActivity() {
 
     private fun mmsActions(m: MmsMsg) {
         val items = mutableListOf<Triple<Int, String, () -> Unit>>()
+        if (m.box == Telephony.Mms.MESSAGE_BOX_FAILED) {
+            items.add(Triple(R.drawable.ic_send, getString(R.string.retry)) {
+                val imgUri = m.images.firstOrNull()?.let { Uri.parse("content://mms/part/$it") }
+                val targets = if (m.addresses.isNotEmpty()) m.addresses else members
+                Thread {
+                    Mms.delete(applicationContext, m.id)
+                    Mms.send(applicationContext, targets, m.text.ifBlank { null }, imgUri, subId)
+                    runOnUiThread { load() }
+                }.start()
+            })
+        }
         if (m.text.isNotBlank()) {
             items.add(Triple(R.drawable.ic_copy, getString(R.string.copy)) { copy(m.text) })
             items.add(Triple(R.drawable.ic_edit, getString(R.string.select_text)) { selectText(m.text) })
@@ -1880,6 +1979,16 @@ class ThreadActivity : SahlActivity() {
         }
 
         private fun bindSmartChips(h: SmsHolder, m: Msg) {
+            val meta = smartChipCache.get(m.id) ?: SmartChipMeta(
+                otp = Sms.otp(m.body),
+                whenAt = Assist.when_(m.body, m.date),
+                mapsUri = Places.mapsUri(m.body),
+                track = Assist.tracking(m.body),
+                iban = Assist.iban(m.body),
+                ref = Assist.referenceNumber(m.body),
+                urls = ScamDetector.extractUrls(m.body).map { it to ScamDetector.extractDomain(it) }
+            ).also { smartChipCache.put(m.id, it) }
+
             var nIdx = 0
             var wIdx = 0
             fun putChip(iconRes: Int, label: String, go: () -> Unit) {
@@ -1890,34 +1999,33 @@ class ThreadActivity : SahlActivity() {
                 slot.root.visibility = View.VISIBLE
             }
 
-            Sms.otp(m.body)?.let { code ->
-                putChip(R.drawable.ic_copy, getString(R.string.copy_code, code)) { copy(code) }
+            meta.otp?.let { code ->
+                putChip(R.drawable.ic_copy, getString(R.string.copy_code, code)) { copy(code, sensitive = true) }
             }
-            Assist.when_(m.body, m.date)?.let { at ->
+            meta.whenAt?.let { at ->
                 putChip(R.drawable.ic_bell, getString(R.string.add_calendar)) {
                     val title = (resolvedName ?: address) + " — " + m.body.lineSequence().first().take(40)
                     try { startActivity(Assist.calendarIntent(title, m.body, at)) } catch (_: Exception) { }
                 }
             }
-            Places.mapsUri(m.body)?.let { u ->
+            meta.mapsUri?.let { u ->
                 putChip(R.drawable.ic_send, getString(R.string.open_maps)) {
                     try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (_: Exception) { }
                 }
             }
-            Assist.tracking(m.body)?.let { tr ->
+            meta.track?.let { tr ->
                 putChip(R.drawable.ic_send, getString(R.string.track_x, tr.carrier)) {
                     try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(tr.url))) } catch (_: Exception) { }
                 }
             }
-            Assist.iban(m.body)?.let { ib ->
+            meta.iban?.let { ib ->
                 putChip(R.drawable.ic_copy, getString(R.string.copy_iban)) { copy(ib) }
             }
-            Assist.referenceNumber(m.body)?.let { ref ->
+            meta.ref?.let { ref ->
                 putChip(R.drawable.ic_copy, getString(R.string.copy_ref, ref)) { copy(ref) }
             }
             if (!isSavedContact) {
-                for (rawUrl in ScamDetector.extractUrls(m.body)) {
-                    val domain = ScamDetector.extractDomain(rawUrl)
+                for ((rawUrl, domain) in meta.urls) {
                     val slot = acquireWarnChip(h, wIdx++)
                     slot.labelView.text = "⚠ " + getString(R.string.inspect_link_domain, domain)
                     slot.action = { inspectExternalUrl(rawUrl, domain) }

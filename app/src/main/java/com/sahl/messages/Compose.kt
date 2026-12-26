@@ -43,7 +43,7 @@ class ComposeActivity : SahlActivity() {
         val d = intent.data
         shared = intent.getStringExtra("sms_body") ?: intent.getStringExtra(Intent.EXTRA_TEXT)
         if (d != null && (d.scheme == "sms" || d.scheme == "smsto" || d.scheme == "mms" || d.scheme == "mmsto")) {
-            val to = d.schemeSpecificPart?.substringBefore('?')?.split(',', ';')?.firstOrNull()?.trim()
+            val to = Uri.decode(d.schemeSpecificPart ?: "")?.substringBefore('?')?.split(',', ';')?.firstOrNull()?.trim()
             if (!to.isNullOrBlank()) { open(to); return }
         }
 
@@ -107,7 +107,10 @@ class ComposeActivity : SahlActivity() {
         root.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
 
         setContentView(root)
-        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            @Suppress("DEPRECATION")
+            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
         et.requestFocus()
 
         runBg({

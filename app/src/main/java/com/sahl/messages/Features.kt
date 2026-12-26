@@ -160,6 +160,25 @@ object Spam {
         blockedCache = bs
         guardCache[key] = false
         Sahl.prefs(c).edit().putStringSet("blocked_senders", bs).apply()
+        if (key.isNotBlank()) {
+            val app = c.applicationContext
+            Thread {
+                try {
+                    app.contentResolver.insert(
+                        Uri.parse("content://com.sahl.tools.union/guard/allow"),
+                        ContentValues().apply { put("number", key) }
+                    )
+                } catch (_: Exception) { }
+            }.start()
+        }
+    }
+
+    fun invalidateCache() {
+        blockedCache = null
+        spamThreadsCache = null
+        rulesCache = null
+        rulesNormCache = null
+        guardCache.clear()
     }
 }
 
@@ -206,6 +225,10 @@ object Drafts {
     }
 
     fun clear(c: Context, threadId: Long, address: String) = save(c, threadId, address, "")
+
+    fun invalidateCache() {
+        cache = null
+    }
 }
 
 /** One-tap reusable text snippets (National Address, IBAN, Email, standard replies). */
@@ -258,6 +281,10 @@ object Archive {
     fun unarchive(c: Context, threadId: Long) {
         if (isArchived(c, threadId)) setArchived(c, listOf(threadId), false)
     }
+
+    fun invalidateCache() {
+        cache = null
+    }
 }
 
 /** Biometric / screen-lock protected chats, optionally aligned with SahlContacts Vault. */
@@ -294,7 +321,13 @@ object ChatVault {
     fun unlocked(): Boolean = System.currentTimeMillis() < unlockedUntil
     fun lock() { unlockedUntil = 0L }
 
-    fun unlock(a: Activity, ok: () -> Unit) {
+    fun invalidateCache() {
+        cache = null
+    }
+
+    fun unlock(a: Activity, ok: () -> Unit) = unlock(a, ok, {})
+
+    fun unlock(a: Activity, ok: () -> Unit, onCancel: () -> Unit) {
         val grant = { unlockedUntil = System.currentTimeMillis() + 5 * 60_000L; ok() }
         if (unlocked()) { grant(); return }
         if (Build.VERSION.SDK_INT < 28) { grant(); return }
@@ -304,14 +337,16 @@ object ChatVault {
         } else if (Build.VERSION.SDK_INT == 29) {
             @Suppress("DEPRECATION") b.setDeviceCredentialAllowed(true)
         } else {
-            b.setNegativeButton(a.getString(R.string.cancel), a.mainExecutor) { _, _ -> }
+            b.setNegativeButton(a.getString(R.string.cancel), a.mainExecutor) { _, _ -> onCancel() }
         }
         try {
             b.build().authenticate(CancellationSignal(), a.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) { grant() }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) { onCancel() }
             })
         } catch (_: Exception) {
-            grant()
+            android.widget.Toast.makeText(a, a.getString(R.string.auth_unavailable), android.widget.Toast.LENGTH_SHORT).show()
+            onCancel()
         }
     }
 }

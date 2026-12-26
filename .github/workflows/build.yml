@@ -51,6 +51,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Unit tests
+        run: gradle testDebugUnitTest --no-daemon
       - name: Build
         run: |
           set -o pipefail
@@ -59,16 +61,26 @@ jobs:
             exit 1; }
         env:
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
-      - name: Name the APK and notes
+      - name: Name the APK, checksums and notes
         env:
           MSG: ${{ github.event.head_commit.message }}
         run: |
-          cp app/build/outputs/apk/release/*.apk SahlMessages-v1.${{ github.run_number }}.apk
+          VER=$(grep -E 'versionName\s*=' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/' | head -n 1)
+          if [ -z "$VER" ]; then VER="1.${{ github.run_number }}"; fi
+          TAG="v${VER}"
+          APK="SahlMessages-${TAG}.apk"
+          cp app/build/outputs/apk/release/*.apk "$APK"
+          sha256sum "$APK" > SHA256SUMS.txt
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "RELEASE_APK=$APK" >> "$GITHUB_ENV"
           printf '%s\n' "$MSG" | head -n 1 > notes.txt
+          printf '\nSHA-256:\n```\n%s\n```\n' "$(cat SHA256SUMS.txt)" >> notes.txt
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.${{ github.run_number }}
-          name: Sahl Messages v1.${{ github.run_number }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: Sahl Messages ${{ env.RELEASE_TAG }}
           body_path: notes.txt
-          files: SahlMessages-v1.${{ github.run_number }}.apk
+          files: |
+            ${{ env.RELEASE_APK }}
+            SHA256SUMS.txt
           make_latest: true

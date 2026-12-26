@@ -208,6 +208,11 @@ object MessagesBackup {
             }
         }
         if (!editor.commit()) throw IllegalStateException("Failed to commit restored preferences")
+        Archive.invalidateCache()
+        Spam.invalidateCache()
+        Drafts.invalidateCache()
+        ChatVault.invalidateCache()
+        Stars.invalidateCache()
         parsed.size
     }
 }

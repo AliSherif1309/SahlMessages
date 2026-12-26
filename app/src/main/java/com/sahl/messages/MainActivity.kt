@@ -38,6 +38,7 @@ class MainActivity : SahlActivity() {
     private var dateFilter = 0                 // 0 any · 1 today · 2 yesterday · 3 last 7 days · 4 last 30 days · 5 picked day
     private var pickedDay: java.time.LocalDate? = null
     private var dateThreads: Set<Long>? = null // threads with messages in the chosen period
+    private var dateGeneration = 0
     private lateinit var list: ListView
     private lateinit var stickyDayPill: TextView
     private var cardPositions: List<DayCardPosition> = emptyList()
@@ -86,6 +87,16 @@ class MainActivity : SahlActivity() {
     }
     private val reload = Runnable { load() }
     private var observing = false
+    private var contactsReceiverRegistered = false
+    private val contactsReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            if (intent?.getStringExtra(Sahl.EXTRA_EVENT) == Sahl.EVENT_CONTACTS_CHANGED) {
+                Names.clear()
+                main.removeCallbacks(reload)
+                main.postDelayed(reload, 150)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -220,7 +231,20 @@ class MainActivity : SahlActivity() {
         if (granted()) {
             val s = Sms.sims(this)
             simLabels = if (s.size > 1) s.associate { it.subId to it.label } else emptyMap()
-            if (!observing) { contentResolver.registerContentObserver(Telephony.Sms.CONTENT_URI, true, observer); observing = true }
+            if (!observing) {
+                contentResolver.registerContentObserver(Telephony.Sms.CONTENT_URI, true, observer)
+                contentResolver.registerContentObserver(Telephony.MmsSms.CONTENT_URI, true, observer)
+                observing = true
+            }
+            if (!contactsReceiverRegistered) {
+                val filter = android.content.IntentFilter(Sahl.ACTION_EVENT)
+                if (Build.VERSION.SDK_INT >= 33) {
+                    registerReceiver(contactsReceiver, filter, Sahl.PERMISSION, null, android.content.Context.RECEIVER_EXPORTED)
+                } else {
+                    registerReceiver(contactsReceiver, filter, Sahl.PERMISSION, null)
+                }
+                contactsReceiverRegistered = true
+            }
             load()
         }
     }
@@ -237,6 +261,10 @@ class MainActivity : SahlActivity() {
         main.removeCallbacks(reload)
         pendingSearch?.let { main.removeCallbacks(it) }
         if (observing) contentResolver.unregisterContentObserver(observer)
+        if (contactsReceiverRegistered) {
+            try { unregisterReceiver(contactsReceiver) } catch (_: Exception) { }
+            contactsReceiverRegistered = false
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -353,6 +381,7 @@ class MainActivity : SahlActivity() {
     /** Finds conversations that have any message in the chosen period (not just the latest one). */
     private fun setDate(i: Int) {
         dateFilter = i; renderDates()
+        val gen = ++dateGeneration
         if (i == 0) { dateThreads = null; filter(); return }
         val zone = java.time.ZoneId.systemDefault(); val today = java.time.LocalDate.now()
         val (from, to) = when (i) {
@@ -374,7 +403,12 @@ class MainActivity : SahlActivity() {
                 } catch (_: Exception) { }
                 set
             },
-            onUi = { set -> dateThreads = set; filter() }
+            onUi = { set ->
+                if (gen == dateGeneration) {
+                    dateThreads = set
+                    filter()
+                }
+            }
         )
     }
 
@@ -498,7 +532,16 @@ class MainActivity : SahlActivity() {
         }
         val validIds = all.map { it.threadId }.toSet()
         selected.retainAll(validIds)
-        cardPositions = DayGrouping.computeCardPositions(shown) { it.date }
+        val pinnedCount = shown.count { it.pinned }
+        cardPositions = if (pinnedCount == 0) {
+            DayGrouping.computeCardPositions(shown) { it.date }
+        } else {
+            val pinnedPart = shown.take(pinnedCount).mapIndexed { idx, cv ->
+                DayCardPosition(SahlDates.dayOf(cv.date), isFirstInGroup = idx == 0, isLastInGroup = idx == pinnedCount - 1)
+            }
+            val unpinnedPart = DayGrouping.computeCardPositions(shown.drop(pinnedCount)) { it.date }
+            pinnedPart + unpinnedPart
+        }
         syncSelectionChrome()
         refreshBankSummary()
         adapter.notifyDataSetChanged()
@@ -928,16 +971,14 @@ class MainActivity : SahlActivity() {
     private fun highlightSearch(text: String): CharSequence {
         val q = query.trim()
         if (q.length < 2) return text
+        val ranges = Norm.findNormalizedRanges(text, q)
+        if (ranges.isEmpty()) return text
         val sp = SpannableString(text)
-        val lt = text.lowercase()
-        val lq = q.lowercase()
-        var idx = lt.indexOf(lq)
         val bg = col(R.color.gold)
         val fg = 0xFF1B2A26.toInt()
-        while (idx >= 0) {
-            sp.setSpan(BackgroundColorSpan(bg), idx, idx + lq.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            sp.setSpan(ForegroundColorSpan(fg), idx, idx + lq.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            idx = lt.indexOf(lq, idx + lq.length)
+        for (r in ranges) {
+            sp.setSpan(BackgroundColorSpan(bg), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sp.setSpan(ForegroundColorSpan(fg), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         return sp
     }
@@ -978,8 +1019,9 @@ class MainActivity : SahlActivity() {
                 break
             }
         }
+        val topConv = shown[topPos]
         val activeDay = cardPositions[topPos].day
-        stickyDayPill.text = formatInboxDayPill(activeDay)
+        stickyDayPill.text = if (topConv.pinned) getString(R.string.pinned) else formatInboxDayPill(activeDay)
         stickyDayPill.visibility = View.VISIBLE
 
         for (i in 0 until list.childCount) {
@@ -987,7 +1029,7 @@ class MainActivity : SahlActivity() {
             val holder = child.tag as? RowHolder ?: continue
             val pos = list.firstVisiblePosition + i
             if (pos in cardPositions.indices && cardPositions[pos].isFirstInGroup && pos > 0) {
-                val overlapsSticky = child.top < px(44) && cardPositions[pos].day == activeDay
+                val overlapsSticky = child.top < px(44) && !shown[pos].pinned && cardPositions[pos].day == activeDay
                 holder.dayHeaderPill.alpha = if (overlapsSticky) 0f else 1f
             }
         }
@@ -1408,8 +1450,7 @@ class MainActivity : SahlActivity() {
                     val code = h.boundOtp ?: return@setOnClickListener
                     if (selecting) toggleSelect(c.threadId)
                     else {
-                        getSystemService(android.content.ClipboardManager::class.java)
-                            .setPrimaryClip(android.content.ClipData.newPlainText("code", code))
+                        Sms.copySensitive(this@MainActivity, "code", code)
                         toast(R.string.copied)
                     }
                 }
@@ -1498,7 +1539,7 @@ class MainActivity : SahlActivity() {
 
             if (isFirst && p > 0) {
                 holder.dayHeaderSlot.visibility = View.VISIBLE
-                holder.dayHeaderPill.text = formatInboxDayPill(posInfo?.day ?: SahlDates.dayOf(c.date))
+                holder.dayHeaderPill.text = if (c.pinned) getString(R.string.pinned) else formatInboxDayPill(posInfo?.day ?: SahlDates.dayOf(c.date))
                 holder.dayHeaderPill.alpha = 1f
             } else {
                 holder.dayHeaderSlot.visibility = View.GONE
